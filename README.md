@@ -1,6 +1,6 @@
 # SpaceSweep
 
-A macOS disk-space analyzer built with Swift 6 and SwiftUI.
+A macOS app that shows what uses your storage, cleans it up safely, and explains what changed. Built with Swift 6 and SwiftUI. Everything runs on the Mac, with no network calls.
 
 ## Commands for new developers
 
