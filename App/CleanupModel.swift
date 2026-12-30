@@ -16,6 +16,12 @@ struct ReviewItem: Identifiable, Sendable {
     var simulatorIDs: [String] = []
     /// The copy that stays, for duplicates.
     var keptCopy: URL?
+    
+    /// Whether an open app with this bundle ID uses the files. Helpers and `com.maker` prefixes count too.
+    func isUsed(by bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return usedBy.contains { id == $0.lowercased() || id.hasPrefix($0.lowercased() + ".") }
+    }
 }
 
 /// Finds things to clean, and runs every cleanup through one review step (F11, F12, F13).
@@ -138,20 +144,18 @@ final class CleanupModel {
     
     /// Names of open apps that use some of the items.
     var openApps: [String] {
-        let needed = Set(items.flatMap(\.usedBy))
-        return Array(Set(NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleIdentifier.flatMap(needed.contains) == true ? app.localizedName : nil
+        Array(Set(NSWorkspace.shared.runningApplications.compactMap { app in
+            items.contains { $0.isUsed(by: app.bundleIdentifier) } ? app.localizedName : nil
         })).sorted()
     }
     
     func confirm() async {
         guard stage == .review else { return }
         stage = .working
-        let running = NSWorkspace.shared.runningApplications
         var problems: [String] = []
         
         func blocker(_ item: ReviewItem) -> String? {
-            if let app = running.first(where: { $0.bundleIdentifier.map(item.usedBy.contains) == true }) {
+            if let app = NSWorkspace.shared.runningApplications.first(where: { item.isUsed(by: $0.bundleIdentifier) }) {
                 return "\(item.name): skipped, because \(app.localizedName ?? "an app") is open."
             }
             if item.urls.contains(where: { RunningApps.use($0) }) {
@@ -162,7 +166,7 @@ final class CleanupModel {
         
         let excluded = excluded
         var trashed: [TrashedItem] = []
-        var trashedBytes: UInt64 = 0
+        var record: CleanupRecord?
         for item in trashItems {
             if let reason = blocker(item) {
                 problems.append(reason)
@@ -182,7 +186,19 @@ final class CleanupModel {
                 return (records, bytes, failures)
             }.value
             trashed += result.records
-            trashedBytes += result.bytes
+            if !result.records.isEmpty {
+                // Saved after every item, so that Put Back still works if the app stops halfway.
+                var current = record ?? CleanupRecord(date: Date(), bytes: 0, items: [])
+                current.items += result.records
+                current.bytes += result.bytes
+                if let index = records.firstIndex(where: { $0.id == current.id }) {
+                    records[index] = current
+                } else {
+                    records.insert(current, at: 0)
+                }
+                record = current
+                saveRecords()
+            }
             if let first = result.failures.first {
                 let more = result.failures.count > 1 ? " (\(result.failures.count) items could not be moved)" : ""
                 problems.append("\(item.name): \(first)\(more)")
@@ -207,13 +223,6 @@ final class CleanupModel {
             }
         }
         
-        var record: CleanupRecord?
-        if !trashed.isEmpty {
-            let new = CleanupRecord(date: Date(), bytes: trashedBytes, items: trashed)
-            records.insert(new, at: 0)
-            saveRecords()
-            record = new
-        }
         selected.subtract(items.map(\.id))
         stage = .done(record, deletedBytes: deletedBytes, problems: problems)
         removed(trashed.map(\.original) + deleted)
@@ -232,17 +241,17 @@ final class CleanupModel {
     
     func putBack(_ record: CleanupRecord) async {
         let results = await Task.detached { TrashActions.putBack(record.items) }.value
-        finish(record, results, verb: "put back")
+        await finish(record, results, verb: "put back")
         if hasInspected { inspect() }
         onRestored()
     }
     
     func deleteForGood(_ record: CleanupRecord) async {
         let results = await Task.detached { TrashActions.deleteForGood(record.items) }.value
-        finish(record, results, verb: "deleted")
+        await finish(record, results, verb: "deleted")
     }
     
-    private func finish(_ record: CleanupRecord, _ results: [ItemResult], verb: String) {
+    private func finish(_ record: CleanupRecord, _ results: [ItemResult], verb: String) async {
         var left: [TrashedItem] = []
         var reason: String?
         for (item, result) in zip(record.items, results) {
@@ -251,8 +260,15 @@ final class CleanupModel {
                 if !TrashActions.isGone(item.trashed) { left.append(item) }
             }
         }
+        let remaining = left
+        let bytes = await Task.detached { remaining.reduce(0) { $0 + DiskUsage.allocatedSize(of: $1.trashed) } }.value
         if let index = records.firstIndex(where: { $0.id == record.id }) {
-            if left.isEmpty { records.remove(at: index) } else { records[index].items = left }
+            if left.isEmpty {
+                records.remove(at: index)
+            } else {
+                records[index].items = left
+                records[index].bytes = bytes
+            }
         }
         saveRecords()
         isReviewing = false

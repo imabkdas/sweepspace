@@ -310,7 +310,7 @@ public struct CleanupInspector: Sendable {
             targets.append(CleanupTarget(
                 id: "Caches/editors", toolkit: nil, group: .otherCaches, name: "JetBrains and Android Studio caches",
                 detail: "Includes the local history of your edits.", after: "The local history of these editors is gone.",
-                urls: editors, usedBy: ["com.google.android.studio"]
+                urls: editors, usedBy: ["com.google.android.studio", "com.jetbrains"]
             ))
         }
         
