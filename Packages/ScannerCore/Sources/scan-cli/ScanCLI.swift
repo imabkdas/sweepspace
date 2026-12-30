@@ -20,7 +20,7 @@ struct ScanCLI {
         
         for await event in stream {
             switch event {
-            case .progress(let fileCount, let bytes, let currentPath):
+            case .progress:
                 // Progress is throttled in the scanner, but we won't print here to keep CLI output clean for the benchmark
                 break
                 

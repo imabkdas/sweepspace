@@ -78,7 +78,8 @@ public struct StartView: View {
             volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [URL(fileURLWithPath: "/")]
         }
         .dropDestination(for: URL.self) { items, _ in
-            if let first = items.first {
+            if let first = items.first,
+               (try? first.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 model.startScan(url: first)
                 return true
             }
@@ -105,7 +106,7 @@ struct VolumeRow: View {
                 Text(name)
                     .font(.headline)
                 
-                if let info = VolumeService.info(for: url) {
+                if let info = VolumeService.info(for: url), info.capacity > 0 {
                     let used = info.capacity > info.free ? info.capacity - info.free : 0
                     let usedGB = Double(used) / 1_000_000_000
                     let totalGB = Double(info.capacity) / 1_000_000_000

@@ -28,12 +28,11 @@ extension TreeStore {
         guard rootNode.allocatedBytes > 0 else { return [] }
         
         var effectiveTotalAngle = 360.0
-        var rootRatio = 1.0
+        // Free, purgeable and hidden space only make sense next to the whole volume.
+        let breakdown = rootID == 0 ? volumeInfo.map { VolumeBreakdown(volume: $0, scannedBytes: rootNode.allocatedBytes) } : nil
         
-        if let vInfo = volumeInfo {
-            let actualTotal = max(vInfo.capacity, rootNode.allocatedBytes + vInfo.free)
-            rootRatio = Double(rootNode.allocatedBytes) / Double(actualTotal)
-            effectiveTotalAngle = 360.0 * rootRatio
+        if let breakdown {
+            effectiveTotalAngle = 360.0 * Double(rootNode.allocatedBytes) / Double(breakdown.total)
         }
         
         struct State {
@@ -75,7 +74,7 @@ extension TreeStore {
             if childrenRange.isEmpty { continue }
             
             // Fetch and sort children deterministically: size descending, name ascending
-            var childNodes = childrenRange.map { nodes[Int($0)] }
+            var childNodes = children(of: current.nodeID)
             childNodes.sort { 
                 if $0.allocatedBytes != $1.allocatedBytes {
                     return $0.allocatedBytes > $1.allocatedBytes
@@ -143,35 +142,18 @@ extension TreeStore {
             stack.append(contentsOf: nextStack.reversed())
         }
         
-        // M6: Inject virtual segments for Volume Free/Hidden space
-        if let vInfo = volumeInfo, rootID == 0 {
-            let actualTotal = max(vInfo.capacity, rootNode.allocatedBytes + vInfo.free)
-            
-            let hiddenBytes = (vInfo.capacity > vInfo.free + rootNode.allocatedBytes) ? (vInfo.capacity - vInfo.free - rootNode.allocatedBytes) : 0
-            
-            let strictFree = (vInfo.free > vInfo.purgeable) ? vInfo.free - vInfo.purgeable : 0
-            let purgeable = vInfo.purgeable
-            
-            var currentVirtualAngle = effectiveTotalAngle
-            
-            // Hidden Space (Kind 5)
-            if hiddenBytes > 0 {
-                let hiddenAngle = 360.0 * (Double(hiddenBytes) / Double(actualTotal))
-                result.append(Segment(nodeID: UInt32.max - 1, ring: 1, startDegrees: currentVirtualAngle, endDegrees: currentVirtualAngle + hiddenAngle, kind: 5, hueKey: -1))
-                currentVirtualAngle += hiddenAngle
-            }
-            
-            // Purgeable Space (Kind 6)
-            if purgeable > 0 {
-                let purgeableAngle = 360.0 * (Double(purgeable) / Double(actualTotal))
-                result.append(Segment(nodeID: UInt32.max - 2, ring: 1, startDegrees: currentVirtualAngle, endDegrees: currentVirtualAngle + purgeableAngle, kind: 6, hueKey: -1))
-                currentVirtualAngle += purgeableAngle
-            }
-            
-            // Free Space (Kind 4)
-            if strictFree > 0 {
-                let freeAngle = 360.0 * (Double(strictFree) / Double(actualTotal))
-                result.append(Segment(nodeID: UInt32.max, ring: 1, startDegrees: currentVirtualAngle, endDegrees: currentVirtualAngle + freeAngle, kind: 4, hueKey: -1))
+        // M6: Inject virtual segments for the rest of the volume
+        if let breakdown {
+            var angle = effectiveTotalAngle
+            let parts: [(nodeID: UInt32, bytes: UInt64, kind: NodeKind)] = [
+                (UInt32.max - 1, breakdown.hidden, .hidden),
+                (UInt32.max - 2, breakdown.purgeable, .purgeable),
+                (UInt32.max, breakdown.free, .free)
+            ]
+            for part in parts where part.bytes > 0 {
+                let sweep = 360.0 * Double(part.bytes) / Double(breakdown.total)
+                result.append(Segment(nodeID: part.nodeID, ring: 1, startDegrees: angle, endDegrees: angle + sweep, kind: part.kind.rawValue, hueKey: -1))
+                angle += sweep
             }
         }
         

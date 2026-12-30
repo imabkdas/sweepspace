@@ -13,11 +13,16 @@ public struct SunburstView: View {
     public var onCollect: (UInt32) -> Void
     public var onTrash: (UInt32) -> Void
     public var onDelete: (UInt32) -> Void
+    /// Whether the actions of the context menu apply to an item.
+    public var isActionable: (UInt32) -> Bool
     
-    @State private var hoveredID: UInt32?
+    @State private var hovered: ChartHit?
     
-    let centerRadius: CGFloat = 60.0
-    let ringWidth: CGFloat = 40.0
+    /// The item under the pointer. Nil for merged "smaller objects", which only know their parent.
+    private var hoveredItemID: UInt32? {
+        guard case .segment(let segment) = hovered, segment.kind != NodeKind.smallerObjects.rawValue else { return nil }
+        return segment.nodeID
+    }
     
     public init(
         segments: [Segment],
@@ -29,7 +34,8 @@ public struct SunburstView: View {
         onReveal: @escaping (UInt32) -> Void = { _ in },
         onCollect: @escaping (UInt32) -> Void = { _ in },
         onTrash: @escaping (UInt32) -> Void = { _ in },
-        onDelete: @escaping (UInt32) -> Void = { _ in }
+        onDelete: @escaping (UInt32) -> Void = { _ in },
+        isActionable: @escaping (UInt32) -> Bool = { _ in true }
     ) {
         self.segments = segments
         self.focusID = focusID
@@ -41,11 +47,17 @@ public struct SunburstView: View {
         self.onCollect = onCollect
         self.onTrash = onTrash
         self.onDelete = onDelete
+        self.isActionable = isActionable
     }
     
     public var body: some View {
         GeometryReader { geo in
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            // Center disc plus 6 rings is 300 points. Shrink it to fit smaller windows.
+            let scale = min(1, max(0.1, (min(geo.size.width, geo.size.height) / 2 - 4) / 300))
+            let centerRadius = 60 * scale
+            let ringWidth = 40 * scale
+            let tester = HitTester(centerRadius: Double(centerRadius), ringWidth: Double(ringWidth))
             
             Canvas { context, size in
                 var centerPath = Path()
@@ -57,7 +69,7 @@ public struct SunburstView: View {
                     clockwise: false
                 )
                 
-                let isCenterHovered = (hoveredID == 0)
+                let isCenterHovered = (hovered == .center)
                 context.fill(centerPath, with: .color(isCenterHovered ? .gray : .gray.opacity(0.8)))
                 context.stroke(centerPath, with: .color(.black.opacity(0.5)), lineWidth: 1)
                 
@@ -73,8 +85,8 @@ public struct SunburstView: View {
                     let baseColor = Theme.color(for: seg.hueKey, ring: seg.ring, kind: seg.kind)
                     var finalColor = baseColor
                     
-                    if let hid = hoveredID {
-                        if hid == seg.nodeID {
+                    if case .segment(let hoveredSegment) = hovered {
+                        if hoveredSegment == seg {
                             finalColor = baseColor
                         } else {
                             finalColor = baseColor.opacity(0.3)
@@ -92,10 +104,9 @@ public struct SunburstView: View {
                 }
             }
             .onContinuousHover { phase in
-                let tester = HitTester(centerRadius: Double(centerRadius), ringWidth: Double(ringWidth))
                 switch phase {
                 case .active(let loc):
-                    let hit = tester.hitTest(
+                    let hit = tester.hit(
                         x: Double(loc.x),
                         y: Double(loc.y),
                         centerX: Double(center.x),
@@ -103,19 +114,19 @@ public struct SunburstView: View {
                         segments: segments
                     )
                     
-                    if hoveredID != hit {
-                        hoveredID = hit
-                        onHover(hit)
+                    if hovered != hit {
+                        hovered = hit
+                        onHover(hoveredItemID)
                     }
                 case .ended:
-                    if hoveredID != nil {
-                        hoveredID = nil
+                    if hovered != nil {
+                        hovered = nil
                         onHover(nil)
                     }
                 }
             }
             .contextMenu {
-                if let target = hoveredID ?? selectedID, target != 0 {
+                if let target = hoveredItemID, isActionable(target) {
                     Button("Reveal in Finder") {
                         onReveal(target)
                     }
@@ -126,15 +137,14 @@ public struct SunburstView: View {
                     Button("Move to Trash") {
                         onTrash(target)
                     }
-                    Button("Delete Immediately") {
+                    Button("Delete Immediately...") {
                         onDelete(target)
                     }
                 }
             }
             .gesture(
                 SpatialTapGesture(count: 1).onEnded { event in
-                    let tester = HitTester(centerRadius: Double(centerRadius), ringWidth: Double(ringWidth))
-                    let hit = tester.hitTest(
+                    let hit = tester.hit(
                         x: Double(event.location.x),
                         y: Double(event.location.y),
                         centerX: Double(center.x),
@@ -142,12 +152,10 @@ public struct SunburstView: View {
                         segments: segments
                     )
                     
-                    if let hitID = hit {
-                        if hitID == 0 {
-                            onUp()
-                        } else {
-                            onSelect(hitID)
-                        }
+                    switch hit {
+                    case .center: onUp()
+                    case .segment(let segment): onSelect(segment.nodeID)
+                    case nil: break
                     }
                 }
             )
