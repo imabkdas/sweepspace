@@ -49,7 +49,7 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F14.2 A full scan of the startup disk saves the sizes of folders larger than 50 MB.
 - F14.3 "What changed" compares two scans, and names the deepest folders that explain the difference.
 - F14.4 Data stays on this Mac, for 90 days at most.
-- F14.5 The daily background scan is off by default, and runs only while the Mac is plugged in and the app is open.
+- F14.5 The daily background scan is off by default. It is turned on in Scheduled Checks, and runs only while the Mac is plugged in and the app is open.
 - F14.6 The forecast shows only with at least three samples over two days, and at most 60 days ahead.
 
 ### F15. Applications
@@ -66,10 +66,19 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 
 ### F17. Memory, processor and battery
 
-- F17.1 Readings are taken only while something shows them.
+- F17.1 Readings are taken only while something shows them, or once for a scheduled check (F18).
 - F17.2 No "RAM booster". The user can ask an app to quit; the app is never forced.
 - F17.3 Battery temperature is not shown, because macOS 27 no longer reports it.
 - F17.4 The menu bar panel is off by default.
+
+- F17.5 The gauges move only while the window is in front, at 30 frames a second at most. They stand still if the user prefers less motion in macOS.
+
+### F18. Scheduled checks
+
+- F18.1 Off by default. The user picks every hour, 6 hours, day or week. Checks run only while SpaceSweep is open, so turning them on also turns on the menu bar item. A check that was missed runs within minutes after the Mac wakes.
+- F18.2 A notification is sent only for a major change, and once for each change: memory pressure turns critical, 4 GB more swap (or a quarter of the memory if that is more), an app at least 1 GB and half above its usual memory, or free storage down by the amount that the user set. Slow drops add up.
+- F18.3 The first check only notes how things are. An app needs three earlier checks before it can be reported.
+- F18.4 The last 200 checks stay on this Mac.
 
 ### Left out on purpose
 

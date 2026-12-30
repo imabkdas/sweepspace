@@ -18,22 +18,44 @@ final class MonitorModel {
     private(set) var memory: MemoryReading?
     private(set) var load: Double?
     private(set) var battery: BatteryReading?
+    private(set) var power: PowerReading?
     private(set) var apps: [AppUsage] = []
+    
+    // The same figures for the gauges
+    private(set) var memoryShare = Glide()
+    private(set) var coreLoads: [Glide] = []
+    private(set) var charge = Glide()
     private var ticks: ProcessorTicks?
+    private var coreTicks: [ProcessorTicks] = []
     
     /// Takes readings until the task is cancelled, which SwiftUI does when the view disappears.
     func run(includingApps: Bool) async {
         battery = SystemMonitor.battery()
         ticks = SystemMonitor.processor()
+        coreTicks = SystemMonitor.cores()
         while !Task.isCancelled {
             memory = SystemMonitor.memory()
+            if let memory, memory.total > 0 { memoryShare.move(to: Double(memory.used) / Double(memory.total)) }
+            let now = SystemMonitor.power()
+            if let now, now.charge != power?.charge { charge.move(to: now.charge) }
+            power = now
             if includingApps { await readApps() }
             try? await Task.sleep(for: .seconds(load == nil ? 1 : 3))
-            if let ticks, let now = SystemMonitor.processor() {
-                load = now.load(since: ticks)
-                self.ticks = now
-            }
+            readProcessor()
         }
+    }
+    
+    private func readProcessor() {
+        if let ticks, let now = SystemMonitor.processor() {
+            load = now.load(since: ticks)
+            self.ticks = now
+        }
+        let now = SystemMonitor.cores()
+        if now.count == coreTicks.count {
+            if coreLoads.count != now.count { coreLoads = now.map { _ in Glide() } }
+            for index in now.indices { coreLoads[index].move(to: now[index].load(since: coreTicks[index])) }
+        }
+        coreTicks = now
     }
     
     private func readApps() async {
@@ -58,14 +80,22 @@ struct MonitorView: View {
     @State private var model = MonitorModel()
     
     var body: some View {
-        Page(title: "Memory and Battery", subtitle: "Measured only while this screen is open") {
+        Page(title: "Memory and Battery", subtitle: "Live while this screen is open") {
             HStack(alignment: .top, spacing: 18) {
                 stat("Memory", model.memory.map { "\(memorySize($0.used)) of \(memorySize($0.total))" } ?? "…",
-                     model.memory.map { "\(pressure($0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "")
+                     model.memory.map { "\(pressure($0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "") {
+                    MemoryGauge(used: model.memoryShare, color: pressureColor)
+                }
                 stat("Processor", model.load.map { "\(Int(($0 * 100).rounded()))%" } ?? "…",
-                     "Average of \(ProcessInfo.processInfo.activeProcessorCount) cores")
-                if let battery = model.battery {
-                    stat("Battery", "\(battery.health)%", "Estimated maximum capacity, \(battery.cycles) cycles")
+                     "Average of \(ProcessInfo.processInfo.activeProcessorCount) cores") {
+                    ProcessorGauge(cores: model.coreLoads)
+                }
+                if let power = model.power {
+                    stat("Battery", "\(Int((power.charge * 100).rounded()))% \(power.isCharging ? "and charging" : "charged")",
+                         (power.isPluggedIn && !power.isCharging ? "Plugged in. " : "")
+                            + (model.battery.map { "Estimated health \($0.health)%, \($0.cycles) cycles." } ?? "")) {
+                        BatteryGauge(charge: model.charge, isCharging: power.isCharging)
+                    }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -78,7 +108,14 @@ struct MonitorView: View {
                 ForEach(model.apps.prefix(12)) { app in
                     CardRow {
                         if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 24, height: 24).accessibilityHidden(true) }
-                        Text(app.name)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(app.name)
+                            // Compared with the app that uses the most.
+                            Capsule().fill(Palette.accent.opacity(0.75)).frame(maxWidth: .infinity).frame(height: 3)
+                                .scaleEffect(x: max(0.01, Double(app.bytes) / Double(max(1, model.apps.first?.bytes ?? 1))), anchor: .leading)
+                                .animation(.easeOut(duration: 0.8), value: app.bytes)
+                                .accessibilityHidden(true)
+                        }
                         Spacer()
                         Text(memorySize(app.bytes)).monospacedDigit()
                         Button("Quit") { model.quit(app) }
@@ -95,15 +132,24 @@ struct MonitorView: View {
         .task { await model.run(includingApps: true) }
     }
     
-    private func stat(_ title: String, _ value: String, _ note: String) -> some View {
+    private func stat<Gauge: View>(_ title: String, _ value: String, _ note: String, @ViewBuilder gauge: () -> Gauge) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
-            Text(value).font(.system(size: 28, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            gauge().frame(maxWidth: .infinity).frame(height: 150).padding(.vertical, 6)
+            Text(value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             Text(note).foregroundStyle(Palette.secondary)
         }
         .padding(20)
         .frame(maxHeight: .infinity, alignment: .top)
         .card()
+    }
+    
+    private var pressureColor: Color {
+        switch model.memory?.pressure {
+        case .critical: Palette.decision
+        case .warning: Palette.download
+        default: Palette.accent
+        }
     }
     
     private func pressure(_ pressure: MemoryReading.Pressure) -> String {

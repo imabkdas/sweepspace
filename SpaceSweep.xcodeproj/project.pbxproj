@@ -28,6 +28,9 @@
 		B961EE4B49CA606BCA8BF606 /* ApplicationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7DC1AF80D099DFC2CFD266 /* ApplicationsView.swift */; };
 		D0B34019B57B81EC44004E3A /* DuplicatesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA51B62E7F88B4296280CF71 /* DuplicatesView.swift */; };
 		91621D22EFBCAFE6EBF773E1 /* MonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D1CE6F7B79DC15CC20698F2 /* MonitorView.swift */; };
+		A23253AA3169867C13E8821D /* ChecksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B853C21A011FC1FA464302B /* ChecksView.swift */; };
+		DE554B4E430102646F156FAE /* CheckModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CEF76DAC48BD44A6C5FCA6B /* CheckModel.swift */; };
+		7A4DB89D1823AC7787480C26 /* GaugeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48E21FD9096610F3F31786F0 /* GaugeViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -53,6 +56,9 @@
 		5F7DC1AF80D099DFC2CFD266 /* ApplicationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationsView.swift; sourceTree = "<group>"; };
 		BA51B62E7F88B4296280CF71 /* DuplicatesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuplicatesView.swift; sourceTree = "<group>"; };
 		5D1CE6F7B79DC15CC20698F2 /* MonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MonitorView.swift; sourceTree = "<group>"; };
+		6B853C21A011FC1FA464302B /* ChecksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChecksView.swift; sourceTree = "<group>"; };
+		2CEF76DAC48BD44A6C5FCA6B /* CheckModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckModel.swift; sourceTree = "<group>"; };
+		48E21FD9096610F3F31786F0 /* GaugeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GaugeViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +78,9 @@
 			children = (
 				BA3C64591B66FC15CA0C9222 /* AppModel.swift */,
 				5D1CE6F7B79DC15CC20698F2 /* MonitorView.swift */,
+				6B853C21A011FC1FA464302B /* ChecksView.swift */,
+				2CEF76DAC48BD44A6C5FCA6B /* CheckModel.swift */,
+				48E21FD9096610F3F31786F0 /* GaugeViews.swift */,
 				BA51B62E7F88B4296280CF71 /* DuplicatesView.swift */,
 				5F7DC1AF80D099DFC2CFD266 /* ApplicationsView.swift */,
 				88BEE3B047EFA90A29B5C06E /* DashboardView.swift */,
@@ -202,6 +211,9 @@
 			files = (
 				1C9BA23CEFEDB7F422ACB9FC /* AppModel.swift in Sources */,
 				91621D22EFBCAFE6EBF773E1 /* MonitorView.swift in Sources */,
+				A23253AA3169867C13E8821D /* ChecksView.swift in Sources */,
+				DE554B4E430102646F156FAE /* CheckModel.swift in Sources */,
+				7A4DB89D1823AC7787480C26 /* GaugeViews.swift in Sources */,
 				D0B34019B57B81EC44004E3A /* DuplicatesView.swift in Sources */,
 				B961EE4B49CA606BCA8BF606 /* ApplicationsView.swift in Sources */,
 				32A67D8BABB4B0D8C1C2C416 /* DashboardView.swift in Sources */,

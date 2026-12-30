@@ -19,6 +19,14 @@ public struct BatteryReading: Sendable, Equatable {
     public let cycles: Int
 }
 
+/// The charge of the battery now.
+public struct PowerReading: Sendable, Equatable {
+    /// From 0 to 1.
+    public let charge: Double
+    public let isCharging: Bool
+    public let isPluggedIn: Bool
+}
+
 /// Processor time since the Mac started. The difference between two of them gives the load.
 public struct ProcessorTicks: Sendable, Equatable {
     public let busy: UInt64
@@ -74,6 +82,40 @@ public enum SystemMonitor {
         let (user, system, idle, nice) = info.cpu_ticks
         let busy = UInt64(user) + UInt64(system) + UInt64(nice)
         return ProcessorTicks(busy: busy, total: busy + UInt64(idle))
+    }
+    
+    /// The time of each core, in a fixed order.
+    public static func cores() -> [ProcessorTicks] {
+        var coreCount: natural_t = 0
+        var info: processor_info_array_t?
+        var valueCount: mach_msg_type_number_t = 0
+        guard host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &coreCount, &info, &valueCount) == KERN_SUCCESS,
+              let info else { return [] }
+        defer {
+            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: info)), vm_size_t(Int(valueCount) * MemoryLayout<integer_t>.stride))
+        }
+        return (0..<Int(coreCount)).map { core in
+            func ticks(_ state: Int32) -> UInt64 { UInt64(UInt32(bitPattern: info[core * Int(CPU_STATE_MAX) + Int(state)])) }
+            let busy = ticks(CPU_STATE_USER) + ticks(CPU_STATE_SYSTEM) + ticks(CPU_STATE_NICE)
+            return ProcessorTicks(busy: busy, total: busy + ticks(CPU_STATE_IDLE))
+        }
+    }
+    
+    /// Nil on a Mac without a battery.
+    public static func power() -> PowerReading? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in sources {
+            guard let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  details[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let current = details[kIOPSCurrentCapacityKey] as? Int,
+                  let full = details[kIOPSMaxCapacityKey] as? Int, full > 0 else { continue }
+            return PowerReading(
+                charge: min(1, max(0, Double(current) / Double(full))), isCharging: details[kIOPSIsChargingKey] as? Bool ?? false,
+                isPluggedIn: details[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
+            )
+        }
+        return nil
     }
     
     /// Nil on a Mac without a battery.

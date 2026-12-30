@@ -17,6 +17,7 @@ public final class AppModel {
     // The other parts of the app
     let cleanup = CleanupModel()
     let history = HistoryModel()
+    let checks = CheckModel()
     let applications = ApplicationsModel()
     let duplicates = DuplicatesModel()
     
@@ -75,6 +76,14 @@ public final class AppModel {
     public init() {
         updateAccess()
         cleanup.onRemoved = { [weak self] urls in self?.itemsRemoved(urls) }
+        Notifier.shared.onOpen = { [weak self] id in
+            switch id {
+            case "memory-check": self?.screen = .monitor
+            case "storage-check": self?.screen = .history
+            case "low-space": self?.screen = .smartCleanup
+            default: self?.screen = .checks
+            }
+        }
         cleanup.onRestored = { [weak self] in self?.history.sample() }
     }
     

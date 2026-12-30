@@ -1,7 +1,6 @@
 import AppKit
 import ScannerCore
 import SwiftUI
-import UserNotifications
 
 /// Remembers free space and folder sizes, and warns when space runs low (F14).
 @MainActor
@@ -67,19 +66,12 @@ final class HistoryModel {
         guard !hasWarned, UserDefaults.standard.bool(forKey: "warnsWhenLow") else { return }
         hasWarned = true
         let text = "\(formatSize(info.free)) left on your Mac. Open SpaceSweep to see what can go."
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-            let content = UNMutableNotificationContent()
-            content.title = "Storage is running low"
-            content.body = text
-            try? await center.add(UNNotificationRequest(identifier: "low-space", content: content, trigger: nil))
-        }
+        Task { await Notifier.send("Storage is running low", text, id: "low-space") }
     }
     
     // MARK: Daily measurement
     
-    /// Starts or stops the daily scan, as set in Settings (F14.5).
+    /// Starts or stops the daily scan, as set in Scheduled Checks (F14.5).
     func updateDailyMeasurement() {
         scheduler?.invalidate()
         scheduler = nil

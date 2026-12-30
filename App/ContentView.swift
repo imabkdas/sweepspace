@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The screens in the sidebar.
 public enum AppScreen: String, CaseIterable, Identifiable {
-    case dashboard, storage, smartCleanup, developer, history, applications, duplicates, monitor, settings
+    case dashboard, storage, smartCleanup, developer, history, applications, duplicates, monitor, checks, settings
     
     public var id: String { rawValue }
     
@@ -16,6 +16,7 @@ public enum AppScreen: String, CaseIterable, Identifiable {
         case .applications: "Applications"
         case .duplicates: "Duplicates"
         case .monitor: "Memory and Battery"
+        case .checks: "Scheduled Checks"
         case .settings: "Settings"
         }
     }
@@ -30,6 +31,7 @@ public enum AppScreen: String, CaseIterable, Identifiable {
         case .applications: "app.badge"
         case .duplicates: "square.on.square"
         case .monitor: "waveform.path.ecg"
+        case .checks: "clock.badge.checkmark"
         case .settings: "gearshape"
         }
     }
@@ -38,7 +40,7 @@ public enum AppScreen: String, CaseIterable, Identifiable {
         ("Overview", [.dashboard, .storage]),
         ("Clean up", [.smartCleanup, .developer, .applications, .duplicates]),
         ("Track", [.history, .monitor]),
-        ("App", [.settings])
+        ("App", [.checks, .settings])
     ]
 }
 
@@ -83,7 +85,10 @@ public struct ContentView: View {
         } message: {
             Text(model.lastError ?? cleanup.message ?? "")
         }
-        .onAppear { model.history.start() }
+        .onAppear {
+            model.history.start()
+            model.checks.start()
+        }
     }
     
     @ViewBuilder
@@ -97,7 +102,8 @@ public struct ContentView: View {
         case .applications: ApplicationsView(model: model.applications, cleanup: model.cleanup)
         case .duplicates: DuplicatesView(model: model.duplicates, cleanup: model.cleanup)
         case .monitor: MonitorView()
-        case .settings: SettingsView(cleanup: model.cleanup, history: model.history)
+        case .checks: ChecksView(model: model.checks, history: model.history)
+        case .settings: SettingsView(cleanup: model.cleanup)
         }
     }
     

@@ -4,12 +4,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var cleanup: CleanupModel
-    let history: HistoryModel
     @AppStorage("lookInsidePackages") private var lookInsidePackages = false
     @AppStorage("includeHiddenFiles") private var includeHiddenFiles = true
-    @AppStorage("measuresDaily") private var measuresDaily = false
-    @AppStorage("warnsWhenLow") private var warnsWhenLow = true
-    @AppStorage("lowSpaceGB") private var lowSpaceGB = 15
     @AppStorage("showsMenuBar") private var showsMenuBar = false
     
     var body: some View {
@@ -30,16 +26,6 @@ struct SettingsView: View {
                 CardRow {
                     Button("Add folder…") { addFolder() }.buttonStyle(SecondaryButtonStyle())
                     Spacer()
-                }
-            }
-            section("History and alerts") {
-                toggle("Measure once a day", "Scans in the background while the app is open and your Mac is plugged in", $measuresDaily)
-                    .onChange(of: measuresDaily) { history.updateDailyMeasurement() }
-                toggle("Tell me when space is low", "macOS asks for permission the first time", $warnsWhenLow)
-                CardRow {
-                    Text("Low means below")
-                    Spacer()
-                    Stepper("\(lowSpaceGB) GB", value: $lowSpaceGB, in: 5...100, step: 5).monospacedDigit()
                 }
             }
             section("Menu bar") {

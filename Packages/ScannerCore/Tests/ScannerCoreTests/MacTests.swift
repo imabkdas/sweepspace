@@ -69,6 +69,10 @@ import Foundation
         let ticks = try #require(SystemMonitor.processor())
         #expect(ticks.busy <= ticks.total)
         #expect(ticks.load(since: ticks) == 0)
+        let cores = SystemMonitor.cores()
+        #expect(cores.count == ProcessInfo.processInfo.processorCount)
+        #expect(cores.allSatisfy { $0.busy <= $0.total })
+        if let power = SystemMonitor.power() { #expect((0...1).contains(power.charge)) }
         let pid = ProcessInfo.processInfo.processIdentifier
         #expect(try #require(SystemMonitor.memory(ofApps: [pid])[pid]) > 1_000_000)
     }
