@@ -12,6 +12,13 @@ public enum AppState {
 @Observable
 public final class AppModel {
     public var currentState: AppState = .start
+    public var screen: AppScreen = .dashboard
+    
+    // The other parts of the app
+    let cleanup = CleanupModel()
+    let history = HistoryModel()
+    let applications = ApplicationsModel()
+    let duplicates = DuplicatesModel()
     
     // Scan context. rootURL and volumeInfo always describe treeStore, never a scan in progress.
     public var rootURL: URL?
@@ -56,22 +63,42 @@ public final class AppModel {
     }
     
     public var collectorTotalSize: UInt64 {
-        return collectorNodes.reduce(0) { sum, id in
-            if let purgeItem = purgeableItemMap[id] {
-                return sum + purgeItem.bytes
-            }
-            if let store = treeStore, store.nodes.count > Int(id) {
-                return sum + store.nodes[Int(id)].allocatedBytes
-            }
-            return sum
-        }
+        collectorNodes.reduce(0) { $0 + size(of: $1) }
     }
     
-    public init() {}
+    private func size(of id: UInt32) -> UInt64 {
+        if let item = purgeableItemMap[id] { return item.bytes }
+        guard let store = treeStore, store.nodes.count > Int(id) else { return 0 }
+        return store.nodes[Int(id)].allocatedBytes
+    }
+    
+    public init() {
+        updateAccess()
+        cleanup.onRemoved = { [weak self] urls in self?.itemsRemoved(urls) }
+        cleanup.onRestored = { [weak self] in self?.history.sample() }
+    }
+    
+    /// Keeps every screen right after files were removed on one of them.
+    private func itemsRemoved(_ urls: [URL]) {
+        let paths = Set(urls.map(\.path))
+        collectorNodes = collectorNodes.filter { id in buildURL(for: id).map { !paths.contains($0.path) } ?? false }
+        removeFromTree(urls)
+        applications.removed(paths)
+        duplicates.removed(paths)
+        history.sample()
+    }
+    
+    public func updateAccess() { hasFDA = Permissions.hasFullDiskAccess() }
+    
+    /// Scans the startup disk and shows it in Storage. Its result also feeds the history.
+    public func scanStartupDisk() {
+        screen = .storage
+        startScan(url: HistoryModel.root)
+    }
     
     public func startScan(url: URL) {
         scanTask?.cancel()
-        hasFDA = Permissions.hasFullDiskAccess()
+        updateAccess()
         currentState = .scanning
         currentPath = url.path
         scannedBytes = 0
@@ -119,6 +146,10 @@ public final class AppModel {
         selectedID = nil
         updateFocus()
         currentState = .results
+        
+        if url.standardizedFileURL.path == "/" {
+            Task { await history.record(store) }
+        }
     }
     
     /// Capacity figures apply only when a whole volume was scanned, not one of its folders.
@@ -268,59 +299,40 @@ public final class AppModel {
         collectorNodes.remove(nodeID)
     }
     
-    public func deleteNode(_ nodeID: UInt32, immediately: Bool = false, force: Bool = false) async {
-        await delete([nodeID], immediately: immediately, force: force)
+    /// Sends the collected items to the review step (F7).
+    public func reviewCollected() { review(collectorNodes.sorted()) }
+    
+    /// Sends items to the review step, which moves them to the Trash.
+    public func review(_ ids: [UInt32]) {
+        cleanup.review(ids.filter(isActionable).compactMap { id in
+            guard let url = buildURL(for: id) else { return nil }
+            return ReviewItem(
+                id: url.path, name: name(for: id), path: displayPath(url),
+                after: "SpaceSweep cannot tell if you still need this.", bytes: size(of: id), urls: [url]
+            )
+        })
     }
     
-    public func deleteCollected(immediately: Bool = false, force: Bool = false) async {
-        await delete(Array(collectorNodes), immediately: immediately, force: force)
-    }
-    
-    private func delete(_ ids: [UInt32], immediately: Bool, force: Bool) async {
-        guard let store = treeStore, !isDeleting else { return }
-        let targets = ids.filter(isActionable).compactMap { id in buildURL(for: id).map { (id: id, url: $0) } }
-        guard !targets.isEmpty else { return }
-        
-        // F7.7: Warn if an item is inside a running app's bundle, or contains one
-        if !force, let blocked = targets.first(where: { isUsedByRunningApp($0.url) }) {
-            lastError = "Cannot delete:\n\(blocked.url.lastPathComponent) is part of a currently running application."
+    /// Permanently deletes one item, after the user confirmed it.
+    public func deleteImmediately(_ id: UInt32) async {
+        guard let store = treeStore, !isDeleting, isActionable(id), let url = buildURL(for: id) else { return }
+        // F7.7: Refuse an item inside a running app's bundle, or one that contains it
+        if RunningApps.use(url) {
+            lastError = "Cannot delete:\n\(url.lastPathComponent) is part of a currently running application."
             return
         }
         
         isDeleting = true
         defer { isDeleting = false }
-        
-        let urls = targets.map(\.url)
-        let results = await Task.detached {
-            immediately ? FileActions.deleteNow(urls) : FileActions.trash(urls)
-        }.value
-        
-        var deleted: [(id: UInt32, url: URL)] = []
-        var errorMessages: [String] = []
-        for (target, result) in zip(targets, results) {
-            switch result {
-            case .success:
-                deleted.append(target)
-            case .failure(let url, let err):
-                errorMessages.append("\(url.lastPathComponent): \(err)")
-            }
+        let excluded = cleanup.excluded
+        let results = await Task.detached { FileActions.deleteNow([url], excluding: excluded) }.value
+        if case .failure(let url, let reason)? = results.first {
+            lastError = "Deletion failed:\n\(url.lastPathComponent): \(reason)"
+            return
         }
-        if !errorMessages.isEmpty {
-            lastError = "Deletion failed:\n" + errorMessages.joined(separator: "\n")
-        }
-        
         // After a rescan, the IDs belong to a tree that is no longer shown.
         guard treeStore === store else { return }
-        collectorNodes.subtract(deleted.map(\.id))
-        removeFromTree(deleted.map(\.url))
-    }
-    
-    private func isUsedByRunningApp(_ url: URL) -> Bool {
-        let target = url.resolvingSymlinksInPath().path.lowercased()
-        return NSWorkspace.shared.runningApplications.contains { app in
-            guard let bundle = app.bundleURL?.resolvingSymlinksInPath().path.lowercased() else { return false }
-            return FileActions.isPath(target, inside: bundle) || FileActions.isPath(bundle, inside: target)
-        }
+        itemsRemoved([url])
     }
     
     /// F7.6: Takes deleted items out of the results without a new scan.
@@ -407,28 +419,5 @@ public final class AppModel {
             start += sweep
         }
         currentSegments = segs
-    }
-    
-    /// Permanently deletes the user's cache folders, except those of running apps.
-    public func purgeAllCaches() async {
-        guard let store = treeStore, !isDeleting else { return }
-        isDeleting = true
-        defer { isDeleting = false }
-        
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let result = await Task.detached {
-            CacheInspector.clear(CacheInspector.userCaches, keepingBundleIDs: running)
-        }.value
-        
-        lastError = "Cleared \(result.cleared.count) cache folders."
-            + (result.kept.isEmpty ? "" : " Kept \(result.kept.count) that are in use or protected by macOS.")
-        
-        guard treeStore === store else { return }
-        let cleared = Set(result.cleared)
-        collectorNodes = collectorNodes.filter { id in
-            guard let url = purgeableItemMap[id]?.url else { return true }
-            return !cleared.contains(url)
-        }
-        removeFromTree(result.cleared)
     }
 }

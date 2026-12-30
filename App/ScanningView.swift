@@ -70,13 +70,6 @@ public struct ScanningView: View {
             }
         }
     }
-    
-    func formatSize(_ bytes: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useAll]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(bytes))
-    }
 }
 
 /// A folder the scanner has just read, drawn as a spark that flies into the centre.
