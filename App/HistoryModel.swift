@@ -91,7 +91,6 @@ final class HistoryModel {
         scheduler.qualityOfService = .background
         scheduler.schedule { [weak self] completion in
             // The scheduler calls on its own queue, and only wants to know when the work is over.
-            nonisolated(unsafe) let completion = completion
             Task { @MainActor in
                 await self?.measureInBackground()
                 completion(.finished)

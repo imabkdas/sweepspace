@@ -9,6 +9,11 @@ public struct DuplicateGroup: Sendable, Identifiable, Equatable {
     /// The disk space of one copy.
     public let bytes: UInt64
     
+    public init(files: [URL], bytes: UInt64) {
+        self.files = files
+        self.bytes = bytes
+    }
+    
     public var id: String { files.first?.path ?? "" }
     /// What is saved when only one copy stays.
     public var savedBytes: UInt64 { bytes * UInt64(max(0, files.count - 1)) }
