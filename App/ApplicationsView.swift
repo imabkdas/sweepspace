@@ -113,7 +113,7 @@ struct ApplicationsView: View {
                                 .foregroundStyle(Palette.secondary)
                         }
                         .padding(18)
-                        ForEach(model.leftovers) { fileRow($0) }
+                        ForEach(model.leftovers) { fileRow($0, title: "\($0.url.lastPathComponent), \($0.kind.lowercased())") }
                     }
                     .card()
                 }
@@ -156,11 +156,12 @@ struct ApplicationsView: View {
         }
     }
     
-    private func fileRow(_ file: RelatedFile) -> some View {
+    private func fileRow(_ file: RelatedFile, title: String? = nil) -> some View {
         CardRow {
             TickBox(state: model.selected.contains(file.id) ? .on : .off, label: "\(file.kind), \(file.url.lastPathComponent)") { model.toggle(file.id) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(file.holdsUserData ? "\(file.kind). May hold documents and accounts." : file.kind)
+                let title = title ?? file.kind
+                Text(file.holdsUserData ? "\(title). May hold documents and accounts." : title)
                 Text(displayPath(file.url)).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
             }
             .font(.callout)

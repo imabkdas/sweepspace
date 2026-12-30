@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 
 /// Memory in use, counted as Activity Monitor does.
 public struct MemoryReading: Sendable, Equatable {
@@ -16,7 +17,6 @@ public struct BatteryReading: Sendable, Equatable {
     /// Capacity compared with a new battery, in percent.
     public let health: Int
     public let cycles: Int
-    public let isPluggedIn: Bool
 }
 
 /// Processor time since the Mac started. The difference between two of them gives the load.
@@ -84,13 +84,26 @@ public enum SystemMonitor {
         func value(_ key: String) -> Any? {
             IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
         }
-        guard let design = value("DesignCapacity") as? Int, design > 0,
-              let full = (value("NominalChargeCapacity") ?? value("AppleRawMaxCapacity")) as? Int,
-              let cycles = value("CycleCount") as? Int else { return nil }
-        return BatteryReading(
-            health: min(100, Int((Double(full) / Double(design) * 100).rounded())), cycles: cycles,
-            isPluggedIn: value("ExternalConnected") as? Bool ?? false
-        )
+        var properties = value("BatteryData") as? [String: Any] ?? [:]
+        for key in ["DesignCapacity", "NominalChargeCapacity", "AppleRawMaxCapacity", "CycleCount"] {
+            if let known = value(key) { properties[key] = known }
+        }
+        return battery(from: properties)
+    }
+    
+    /// Older versions of macOS keep these at the top level, macOS 27 keeps most of them in `BatteryData`.
+    static func battery(from properties: [String: Any]) -> BatteryReading? {
+        guard let design = properties["DesignCapacity"] as? Int, design > 0,
+              let full = (properties["NominalChargeCapacity"] ?? properties["AppleRawMaxCapacity"]) as? Int,
+              let cycles = properties["CycleCount"] as? Int else { return nil }
+        return BatteryReading(health: min(100, Int((Double(full) / Double(design) * 100).rounded())), cycles: cycles)
+    }
+    
+    /// Whether the Mac runs on its battery now. False for a Mac without one.
+    public static func isOnBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return source as String == kIOPSBatteryPowerValue
     }
     
     /// The memory of each given app together with the processes it started.

@@ -56,6 +56,12 @@ import Foundation
 }
 
 @Suite struct SystemMonitorTests {
+    @Test func readsBatteryHealth() {
+        let reading = SystemMonitor.battery(from: ["DesignCapacity": 5000, "NominalChargeCapacity": 4050, "CycleCount": 210])
+        #expect(reading == BatteryReading(health: 81, cycles: 210))
+        #expect(SystemMonitor.battery(from: ["CycleCount": 210]) == nil)
+    }
+    
     @Test func readsPlausibleFigures() throws {
         let memory = try #require(SystemMonitor.memory())
         #expect(memory.used > 0)

@@ -111,7 +111,8 @@ extension View {
     /// The rounded panel that groups content.
     func card() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 12))
+            .background(Palette.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.line))
     }
 }
@@ -126,7 +127,7 @@ struct CardRow<Content: View>: View {
             HStack(spacing: 14) { content }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
     }
 }

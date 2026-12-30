@@ -226,8 +226,8 @@ struct DeveloperView: View {
                     CardRow {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(project.name).fontWeight(.medium)
-                            Text("\(project.kind.toolkit), \(project.artifact.lastPathComponent)")
-                                .font(.callout).foregroundStyle(Palette.secondary)
+                            Text("\(project.kind.toolkit), \(displayPath(project.artifact))")
+                                .font(.callout).foregroundStyle(Palette.secondary).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
                         Text(project.isActive

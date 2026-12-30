@@ -307,10 +307,26 @@ func makeFile(_ root: URL, _ path: String, _ text: String = "x", daysAgo: Double
         }
     }
     
+    /// Chrome keeps its files in a folder named after its maker, which its bundle ID does not lead to.
+    @Test func findsFoldersNamedAfterTheMaker() async throws {
+        try await withTestFolder { root in
+            try makeApp(root, "Google Chrome", "com.google.Chrome")
+            for path in ["Caches/Google/Chrome/a", "Caches/Google/AndroidStudio/a", "Application Support/Google/Chrome/a"] {
+                try makeFile(root, "Library/" + path)
+            }
+            let inspector = ApplicationInspector(
+                folders: [root.appendingPathComponent("Applications")], library: root.appendingPathComponent("Library"), measure: { _ in 1 }
+            )
+            let chrome = try #require(inspector.apps().first)
+            #expect(chrome.related.map(\.url.lastPathComponent) == ["Chrome", "Chrome"])
+            #expect(chrome.related.map(\.holdsUserData) == [false, true])
+        }
+    }
+    
     @Test func findsLeftoversOfRemovedAppsOnly() async throws {
         try await withTestFolder { root in
             try makeApp(root, "Editor", "com.maker.editor")
-            for name in ["com.gone.tool", "com.maker.other", "com.apple.thing", "com.elsewhere.app", "Plain Name"] {
+            for name in ["com.gone.tool", "com.maker.other", "com.apple.thing", "com.elsewhere.app", "org.swift.swiftpm", "Plain Name"] {
                 try makeFile(root, "Library/Caches/\(name)/a")
             }
             let inspector = ApplicationInspector(

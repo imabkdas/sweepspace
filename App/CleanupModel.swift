@@ -120,10 +120,18 @@ final class CleanupModel {
     
     func review(_ targets: [CleanupTarget]) {
         review(targets.map { target in
+            let parents = Set(target.urls.map { $0.deletingLastPathComponent().path })
             let first = target.urls.first.map(displayPath) ?? ""
+            let path = if target.urls.count < 2 {
+                first
+            } else if parents.count == 1, let folder = target.urls.first?.deletingLastPathComponent() {
+                "\(target.urls.count) items in \(displayPath(folder))"
+            } else {
+                "\(first) and \(target.urls.count - 1) more"
+            }
             return ReviewItem(
                 id: target.id, name: target.name,
-                path: target.urls.count > 1 ? "\(first) and \(target.urls.count - 1) more" : first,
+                path: path,
                 after: target.after, bytes: target.bytes, urls: target.urls,
                 usedBy: target.usedBy, simulatorIDs: target.simulatorIDs
             )
@@ -144,9 +152,14 @@ final class CleanupModel {
     
     /// Names of open apps that use some of the items.
     var openApps: [String] {
-        Array(Set(NSWorkspace.shared.runningApplications.compactMap { app in
-            items.contains { $0.isUsed(by: app.bundleIdentifier) } ? app.localizedName : nil
-        })).sorted()
+        Array(Set(items.flatMap { Self.appNames(using: $0) })).sorted()
+    }
+    
+    /// The open apps that use an item. Names a background helper only if its main app is closed.
+    private static func appNames(using item: ReviewItem) -> [String] {
+        let apps = NSWorkspace.shared.runningApplications.filter { item.isUsed(by: $0.bundleIdentifier) }
+        let main = apps.filter { $0.activationPolicy == .regular }
+        return (main.isEmpty ? apps : main).map { $0.localizedName ?? "An app" }
     }
     
     func confirm() async {
@@ -155,8 +168,8 @@ final class CleanupModel {
         var problems: [String] = []
         
         func blocker(_ item: ReviewItem) -> String? {
-            if let app = NSWorkspace.shared.runningApplications.first(where: { item.isUsed(by: $0.bundleIdentifier) }) {
-                return "\(item.name): skipped, because \(app.localizedName ?? "an app") is open."
+            if let app = Self.appNames(using: item).first {
+                return "\(item.name): skipped, because \(app) is open."
             }
             if item.urls.contains(where: { RunningApps.use($0) }) {
                 return "\(item.name): skipped, because it is part of an open app."
@@ -274,7 +287,8 @@ final class CleanupModel {
         isReviewing = false
         if let reason {
             let failed = results.count { if case .failure = $0 { true } else { false } }
-            message = "\(failed) of \(results.count) items could not be \(verb).\n\n\(reason)\n\nYou can still find them in the Trash."
+            message = "\(failed) of \(results.count) items could not be \(verb).\n\n\(reason)"
+                + (left.isEmpty ? "" : "\n\nYou can still find \(left.count == 1 ? "it" : "them") in the Trash.")
         }
     }
     

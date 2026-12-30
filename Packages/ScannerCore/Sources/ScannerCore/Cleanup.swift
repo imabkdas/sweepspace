@@ -276,7 +276,7 @@ public struct CleanupInspector: Sendable {
     }
     
     /// Caches that are known to hold nothing but copies, with the app that uses them (F12.4).
-    private static let knownCaches: [(name: String, folder: String, app: String)] = [
+    static let knownCaches: [(name: String, folder: String, app: String)] = [
         ("Google Chrome", "Google/Chrome", "com.google.Chrome"),
         ("Brave", "BraveSoftware/Brave-Browser", "com.brave.Browser"),
         ("Microsoft Edge", "Microsoft Edge", "com.microsoft.edgemac"),

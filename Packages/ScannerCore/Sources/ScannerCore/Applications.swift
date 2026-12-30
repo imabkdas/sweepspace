@@ -67,8 +67,21 @@ public struct ApplicationInspector: Sendable {
                 if entry.kind == "App data", entry.name == app.name { return true }
                 return Self.owner(of: entry.name, among: ids) == app.bundleID
             }.map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
+            apps[index].related += folders(namedAfterMakerOf: apps[index])
         }
         return apps.sorted { $0.bytes + $0.relatedBytes > $1.bytes + $1.relatedBytes }
+    }
+    
+    /// Files in folders such as `Google/Chrome`, which no bundle ID leads to.
+    private func folders(namedAfterMakerOf app: InstalledApp) -> [RelatedFile] {
+        CleanupInspector.knownCaches.filter { $0.app == app.bundleID }
+            .flatMap { known in
+                [("Caches", "Caches", false), ("Application Support", "App data", true)].map { place, kind, holdsUserData in
+                    (url: library.appendingPathComponent(place).appendingPathComponent(known.folder), kind: kind, holdsUserData: holdsUserData)
+                }
+            }
+            .filter { file in CleanupInspector.isRealItem(file.url) && !app.related.contains { $0.url.path == file.url.path } }
+            .map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
     }
     
     /// Files whose app seems to be gone. Leaves out Apple's, and those of any maker with an app still installed.
@@ -77,7 +90,7 @@ public struct ApplicationInspector: Sendable {
         return libraryEntries().filter { entry in
             guard Self.looksLikeBundleID(entry.name) else { return false }
             let maker = Self.maker(of: entry.name)
-            return maker != "com.apple" && !makers.contains(maker) && !isInstalled(entry.name)
+            return maker != "com.apple" && maker != "org.swift" && !makers.contains(maker) && !isInstalled(entry.name)
         }.map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
             .filter { $0.bytes >= 1_000_000 }
             .sorted { $0.bytes > $1.bytes }

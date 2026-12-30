@@ -28,6 +28,7 @@ public struct StartView: View {
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .padding(.top)
             
             HStack {

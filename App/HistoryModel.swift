@@ -100,8 +100,7 @@ final class HistoryModel {
     }
     
     private func measureInBackground() async {
-        // A Mac without a battery is always plugged in.
-        guard !isMeasuring, SystemMonitor.battery()?.isPluggedIn ?? true else { return }
+        guard !isMeasuring, !SystemMonitor.isOnBattery() else { return }
         if let last = history.snapshots.last?.date, Date().timeIntervalSince(last) < 18 * 3600 { return }
         isMeasuring = true
         defer { isMeasuring = false }

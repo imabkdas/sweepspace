@@ -165,7 +165,7 @@ struct AccessNote: View {
             Image(systemName: "lock").font(.title2).foregroundStyle(Palette.download).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Some folders are hidden from SpaceSweep").fontWeight(.medium)
-                Text("Turn on Full Disk Access to see everything and to put files back from the Trash. Then open SpaceSweep again.")
+                Text("Turn on Full Disk Access to see everything, including the Trash. Then open SpaceSweep again.")
                     .font(.callout).foregroundStyle(Palette.secondary)
             }
             Spacer()

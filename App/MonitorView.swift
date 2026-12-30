@@ -11,6 +11,8 @@ final class MonitorModel {
         let name: String
         let icon: NSImage?
         let bytes: UInt64
+        /// False for Finder, which macOS opens again, and for SpaceSweep itself.
+        let canQuit: Bool
     }
     
     private(set) var memory: MemoryReading?
@@ -39,7 +41,10 @@ final class MonitorModel {
         let pids = Set(running.map(\.processIdentifier))
         let usage = await Task.detached { SystemMonitor.memory(ofApps: pids) }.value
         apps = running.map {
-            AppUsage(id: $0.processIdentifier, name: $0.localizedName ?? "Unknown", icon: $0.icon, bytes: usage[$0.processIdentifier] ?? 0)
+            AppUsage(
+                id: $0.processIdentifier, name: $0.localizedName ?? "Unknown", icon: $0.icon, bytes: usage[$0.processIdentifier] ?? 0,
+                canQuit: $0.bundleIdentifier != "com.apple.finder" && $0 != .current
+            )
         }.sorted { $0.bytes > $1.bytes }
     }
     
@@ -60,7 +65,7 @@ struct MonitorView: View {
                 stat("Processor", model.load.map { "\(Int(($0 * 100).rounded()))%" } ?? "…",
                      "Average of \(ProcessInfo.processInfo.activeProcessorCount) cores")
                 if let battery = model.battery {
-                    stat("Battery", "\(battery.health)%", "Maximum capacity, \(battery.cycles) cycles")
+                    stat("Battery", "\(battery.health)%", "Estimated maximum capacity, \(battery.cycles) cycles")
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -79,7 +84,9 @@ struct MonitorView: View {
                         Button("Quit") { model.quit(app) }
                             .buttonStyle(SecondaryButtonStyle())
                             .accessibilityLabel("Quit \(app.name)")
-                            .disabled(app.id == ProcessInfo.processInfo.processIdentifier)
+                            .opacity(app.canQuit ? 1 : 0)
+                            .disabled(!app.canQuit)
+                            .accessibilityHidden(!app.canQuit)
                     }
                 }
             }
