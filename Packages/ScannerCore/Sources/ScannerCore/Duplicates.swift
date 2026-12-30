@@ -143,11 +143,13 @@ public struct DuplicateFinder: Sendable {
         var left = limit ?? .max
         while left > 0 {
             if Task.isCancelled { return nil }
-            let chunk: Data? = autoreleasepool { (try? file.read(upToCount: min(left, 1 << 20))) ?? nil }
-            guard let chunk else { return limit == nil ? nil : Data(hasher.finalize()) }
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-            left -= chunk.count
+            // `read` returns nil at the end of the file, and throws if reading fails.
+            guard let next = try? autoreleasepool(invoking: { try file.read(upToCount: min(left, 1 << 20)) ?? Data() }) else {
+                return nil
+            }
+            if next.isEmpty { break }
+            hasher.update(data: next)
+            left -= next.count
         }
         return Data(hasher.finalize())
     }
