@@ -13,7 +13,7 @@ public enum AppState {
 public final class AppModel {
     public var currentState: AppState = .start
     
-    // Scan context
+    // Scan context. rootURL and volumeInfo always describe treeStore, never a scan in progress.
     public var rootURL: URL?
     public var hasFDA: Bool = false
     public var volumeInfo: VolumeInfo?
@@ -21,10 +21,13 @@ public final class AppModel {
     public var scannedBytes: UInt64 = 0
     public var scannedFiles: Int = 0
     private var scanTask: Task<Void, Never>?
+    private var purgeableTask: Task<Void, Never>?
     
     // Results
     public var treeStore: TreeStore?
     public var lastError: String?
+    public private(set) var isDeleting = false
+    public private(set) var isLoadingPurgeable = false
     public var focusID: UInt32 = 0
     public var selectedID: UInt32? = nil
     
@@ -37,15 +40,17 @@ public final class AppModel {
     public static let purgeableItemBaseID: UInt32 = 0xFE000000
     public var purgeableItemMap: [UInt32: (name: String, url: URL?, bytes: UInt64)] = [:]
     public var collectorNodes: Set<UInt32> = []
+    // IDs stay the same while results are shown, because the collector refers to them.
+    private var purgeableIDs: [URL: UInt32] = [:]
     
     public var currentTotalBytes: UInt64 {
         if focusID == AppModel.purgeableNodeID {
-            return volumeInfo?.purgeable ?? currentChildren.reduce(0) { $0 + $1.allocatedBytes }
+            return currentChildren.reduce(0) { $0 + $1.allocatedBytes }
         }
         guard let store = treeStore, store.nodes.count > Int(focusID) else { return 0 }
         let scanned = store.nodes[Int(focusID)].allocatedBytes
         if focusID == 0, let vol = volumeInfo {
-            return max(vol.capacity, scanned + vol.free)
+            return VolumeBreakdown(volume: vol, scannedBytes: scanned).total
         }
         return scanned
     }
@@ -54,9 +59,6 @@ public final class AppModel {
         return collectorNodes.reduce(0) { sum, id in
             if let purgeItem = purgeableItemMap[id] {
                 return sum + purgeItem.bytes
-            }
-            if id == AppModel.purgeableNodeID {
-                return sum + (volumeInfo?.purgeable ?? 0)
             }
             if let store = treeStore, store.nodes.count > Int(id) {
                 return sum + store.nodes[Int(id)].allocatedBytes
@@ -68,11 +70,10 @@ public final class AppModel {
     public init() {}
     
     public func startScan(url: URL) {
-        rootURL = url
+        scanTask?.cancel()
         hasFDA = Permissions.hasFullDiskAccess()
-        volumeInfo = VolumeService.info(for: url)
-        
         currentState = .scanning
+        currentPath = url.path
         scannedBytes = 0
         scannedFiles = 0
         
@@ -87,28 +88,42 @@ public final class AppModel {
         let stream = scanner.scan(root: url, options: options)
         
         scanTask = Task {
-            var lastUpdate = Date()
             for await event in stream {
                 if Task.isCancelled { break }
                 switch event {
                 case .progress(let fileCount, let bytes, let path):
-                    let now = Date()
-                    if now.timeIntervalSince(lastUpdate) > 0.1 {
-                        self.scannedFiles = fileCount
-                        self.scannedBytes = bytes
-                        self.currentPath = path
-                        lastUpdate = now
-                    }
+                    self.scannedFiles = fileCount
+                    self.scannedBytes = bytes
+                    self.currentPath = path
                 case .done(let store):
-                    self.treeStore = store
-                    self.focusID = 0
-                    self.updateFocus()
-                    self.currentState = .results
+                    self.showResults(store, for: url)
                 case .error(let path, let reason):
-                    print("Error: \(path) - \(reason)")
+                    self.lastError = "Could not scan \(path):\n\(reason)"
+                    self.stopScan()
                 }
             }
         }
+    }
+    
+    private func showResults(_ store: TreeStore, for url: URL) {
+        // Node IDs only have a meaning within one scan. Keeping queued IDs from the
+        // previous scan would make the collector delete other files.
+        collectorNodes = []
+        purgeableItemMap = [:]
+        purgeableIDs = [:]
+        
+        rootURL = url
+        volumeInfo = Self.volumeInfo(forScanOf: url)
+        treeStore = store
+        focusID = 0
+        selectedID = nil
+        updateFocus()
+        currentState = .results
+    }
+    
+    /// Capacity figures apply only when a whole volume was scanned, not one of its folders.
+    private static func volumeInfo(forScanOf url: URL) -> VolumeInfo? {
+        VolumeService.isVolumeRoot(url) ? VolumeService.info(for: url) : nil
     }
     
     public func stopScan() {
@@ -129,21 +144,16 @@ public final class AppModel {
         currentSegments = store.segments(for: focusID, maxDepth: 6, minAngleDegrees: 1.0, volumeInfo: focusID == 0 ? volumeInfo : nil)
         
         let node = store.nodes[Int(focusID)]
-        var children = node.children.map { store.nodes[Int($0)] }
+        var children = store.children(of: focusID)
         // Default sort by size
         children.sort { $0.allocatedBytes > $1.allocatedBytes }
         
         // F6: Virtual Nodes
         if focusID == 0, let vol = volumeInfo {
-            let scannedBytes = node.allocatedBytes
-            let actualTotal = max(vol.capacity, scannedBytes + vol.free)
-            
-            var purgeableBytes = vol.purgeable
-            var freeBytes = vol.free
-            if purgeableBytes > freeBytes { purgeableBytes = 0 }
-            let strictFree = freeBytes - purgeableBytes
-            
-            let hiddenBytes = (actualTotal > scannedBytes + freeBytes) ? actualTotal - scannedBytes - freeBytes : 0
+            let breakdown = VolumeBreakdown(volume: vol, scannedBytes: node.allocatedBytes)
+            let hiddenBytes = breakdown.hidden
+            let purgeableBytes = breakdown.purgeable
+            let strictFree = breakdown.free
             
             if hiddenBytes > 0 {
                 let hiddenNode = Node(id: UInt32.max - 1, parent: 0, nameBytes: Array("hidden space...".utf8), kind: 5, flags: 0, allocatedBytes: hiddenBytes, logicalBytes: hiddenBytes, itemCount: 0, children: 0..<0)
@@ -160,6 +170,18 @@ public final class AppModel {
         }
         
         self.currentChildren = children
+    }
+    
+    /// Opens a folder. Files and closed packages have no contents to show, so they are only selected.
+    public func open(_ nodeID: UInt32) {
+        if nodeID == AppModel.purgeableNodeID {
+            drillIn(to: nodeID)
+        } else if let store = treeStore, Int(nodeID) < store.nodes.count,
+                  store.nodes[Int(nodeID)].kind == NodeKind.dir.rawValue {
+            drillIn(to: nodeID)
+        } else {
+            selectedID = nodeID
+        }
     }
     
     public func drillIn(to nodeID: UInt32) {
@@ -204,7 +226,8 @@ public final class AppModel {
         
         var url = root
         for part in parts.reversed() {
-            url = url.appendingPathComponent(part)
+            // Without isDirectory, the URL would differ before and after the item is deleted.
+            url = url.appendingPathComponent(part, isDirectory: false)
         }
         return url
     }
@@ -226,30 +249,18 @@ public final class AppModel {
         return String(decoding: store.nodes[Int(nodeID)].nameBytes, as: UTF8.self)
     }
     
+    /// Whether the user can act on this item. False for free, hidden and purgeable space.
+    public func isActionable(_ nodeID: UInt32) -> Bool {
+        nodeID != 0 && buildURL(for: nodeID) != nil
+    }
+    
     public func addToCollector(nodeID: UInt32) {
-        if nodeID >= AppModel.purgeableItemBaseID || nodeID == AppModel.purgeableNodeID {
-            collectorNodes.insert(nodeID)
-            return
-        }
-        guard let store = treeStore, Int(nodeID) < store.nodes.count else { return }
+        guard isActionable(nodeID), let path = buildURL(for: nodeID)?.path else { return }
         
-        // F7.2 Deduplication: Reject if any ancestor is already in the collector
-        var current = Int(store.nodes[Int(nodeID)].parent)
-        while current != 0 {
-            if collectorNodes.contains(UInt32(current)) { return }
-            current = Int(store.nodes[current].parent)
-        }
-        
-        // F7.2 Deduplication: Remove any descendants already in the collector
-        let toRemove = collectorNodes.filter { queuedID in
-            var qCur = Int(store.nodes[Int(queuedID)].parent)
-            while qCur != 0 {
-                if qCur == Int(nodeID) { return true }
-                qCur = Int(store.nodes[qCur].parent)
-            }
-            return false
-        }
-        collectorNodes.subtract(toRemove)
+        // F7.2 Deduplication, by path because cache items are not nodes of the tree
+        let queued = collectorNodes.compactMap { id in buildURL(for: id).map { (id: id, path: $0.path) } }
+        if queued.contains(where: { FileActions.isPath(path, inside: $0.path) }) { return }
+        collectorNodes.subtract(queued.filter { FileActions.isPath($0.path, inside: path) }.map(\.id))
         collectorNodes.insert(nodeID)
     }
     
@@ -258,197 +269,166 @@ public final class AppModel {
     }
     
     public func deleteNode(_ nodeID: UInt32, immediately: Bool = false, force: Bool = false) async {
-        guard treeStore != nil, let url = buildURL(for: nodeID) else { return }
-        
-        if !force {
-            let runningBundles = NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path.lowercased() }
-            let targetPath = url.resolvingSymlinksInPath().path.lowercased()
-            for bundle in runningBundles {
-                if targetPath == bundle || targetPath.hasPrefix(bundle + "/") {
-                    DispatchQueue.main.async {
-                        self.lastError = "Cannot delete:\n\(url.lastPathComponent) is part of a currently running application."
-                    }
-                    return
-                }
-            }
-        }
-        
-        let result = immediately ? FileActions.deleteNow([url]).first : FileActions.trash([url]).first
-        if let res = result {
-            switch res {
-            case .success(_):
-                // Optional: remove from collector if it was there
-                collectorNodes.remove(nodeID)
-                // Optional: UI trigger
-                DispatchQueue.main.async {
-                    self.updateFocus()
-                }
-            case .failure(let u, let err):
-                DispatchQueue.main.async {
-                    self.lastError = "Deletion failed:\n\(u.lastPathComponent): \(err)"
-                }
-            }
-        }
+        await delete([nodeID], immediately: immediately, force: force)
     }
     
     public func deleteCollected(immediately: Bool = false, force: Bool = false) async {
-        guard treeStore != nil else { return }
-        let urls = collectorNodes.compactMap { buildURL(for: $0) }
+        await delete(Array(collectorNodes), immediately: immediately, force: force)
+    }
+    
+    private func delete(_ ids: [UInt32], immediately: Bool, force: Bool) async {
+        guard let store = treeStore, !isDeleting else { return }
+        let targets = ids.filter(isActionable).compactMap { id in buildURL(for: id).map { (id: id, url: $0) } }
+        guard !targets.isEmpty else { return }
         
-        // F7.7: Warn if an item is inside a running app's bundle
-        if !force {
-            let runningBundles = NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path.lowercased() }
-            
-            for url in urls {
-                let targetPath = url.resolvingSymlinksInPath().path.lowercased()
-                for bundle in runningBundles {
-                    if targetPath == bundle || targetPath.hasPrefix(bundle + "/") {
-                        DispatchQueue.main.async {
-                            self.lastError = "Cannot delete:\n\(url.lastPathComponent) is part of a currently running application."
-                        }
-                        return 
-                    }
-                }
-            }
+        // F7.7: Warn if an item is inside a running app's bundle, or contains one
+        if !force, let blocked = targets.first(where: { isUsedByRunningApp($0.url) }) {
+            lastError = "Cannot delete:\n\(blocked.url.lastPathComponent) is part of a currently running application."
+            return
         }
         
-        let results = immediately ? FileActions.deleteNow(urls) : FileActions.trash(urls)
+        isDeleting = true
+        defer { isDeleting = false }
         
-        var errorMessages = [String]()
+        let urls = targets.map(\.url)
+        let results = await Task.detached {
+            immediately ? FileActions.deleteNow(urls) : FileActions.trash(urls)
+        }.value
         
-        for result in results {
+        var deleted: [(id: UInt32, url: URL)] = []
+        var errorMessages: [String] = []
+        for (target, result) in zip(targets, results) {
             switch result {
-            case .success(let url):
-                if let id = collectorNodes.first(where: { buildURL(for: $0) == url }) {
-                    collectorNodes.remove(id)
-                }
+            case .success:
+                deleted.append(target)
             case .failure(let url, let err):
                 errorMessages.append("\(url.lastPathComponent): \(err)")
             }
         }
-        
         if !errorMessages.isEmpty {
-            DispatchQueue.main.async {
-                self.lastError = "Deletion failed:\n" + errorMessages.joined(separator: "\n")
-            }
+            lastError = "Deletion failed:\n" + errorMessages.joined(separator: "\n")
         }
         
-        // In-place tree re-flow (F7.6) would go here.
+        // After a rescan, the IDs belong to a tree that is no longer shown.
+        guard treeStore === store else { return }
+        collectorNodes.subtract(deleted.map(\.id))
+        removeFromTree(deleted.map(\.url))
+    }
+    
+    private func isUsedByRunningApp(_ url: URL) -> Bool {
+        let target = url.resolvingSymlinksInPath().path.lowercased()
+        return NSWorkspace.shared.runningApplications.contains { app in
+            guard let bundle = app.bundleURL?.resolvingSymlinksInPath().path.lowercased() else { return false }
+            return FileActions.isPath(target, inside: bundle) || FileActions.isPath(bundle, inside: target)
+        }
+    }
+    
+    /// F7.6: Takes deleted items out of the results without a new scan.
+    private func removeFromTree(_ urls: [URL]) {
+        guard let store = treeStore, let root = rootURL else { return }
+        let rootComponents = root.pathComponents
+        let ids = urls.compactMap { url -> UInt32? in
+            let components = url.pathComponents
+            guard components.starts(with: rootComponents) else { return nil }
+            return store.nodeID(atPath: Array(components.dropFirst(rootComponents.count)))
+        }
+        
+        let updated = store.removing(Set(ids))
+        treeStore = updated
+        volumeInfo = Self.volumeInfo(forScanOf: root)
+        collectorNodes = collectorNodes.filter { id in
+            Int(id) >= updated.nodes.count || !updated.nodes[Int(id)].isRemoved
+        }
+        while Int(focusID) < updated.nodes.count, updated.nodes[Int(focusID)].isRemoved {
+            focusID = updated.nodes[Int(focusID)].parent
+        }
+        selectedID = nil
         updateFocus()
     }
+    
+    /// Measures the cache folders in the background, then shows them.
     private func loadPurgeableBreakdown() {
-        var items: [(name: String, url: URL?, bytes: UInt64)] = []
-        let fm = FileManager.default
-        let userCacheURL = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches")
+        purgeableTask?.cancel()
+        currentChildren = []
+        currentSegments = []
+        isLoadingPurgeable = true
         
-        if let contents = try? fm.contentsOfDirectory(at: userCacheURL, includingPropertiesForKeys: nil) {
-            for url in contents {
-                let size = folderAllocatedSize(at: url)
-                if size >= 10 * 1024 * 1024 { // 10 MB or more
-                    items.append((name: url.lastPathComponent, url: url, bytes: size))
-                }
-            }
+        purgeableTask = Task {
+            var items = await Task.detached {
+                CacheInspector.items(in: CacheInspector.userCaches, minimumBytes: 10 * 1024 * 1024)
+                    + CacheInspector.items(in: CacheInspector.systemCaches, minimumBytes: 20 * 1024 * 1024, namePrefix: "System: ")
+            }.value
+            if Task.isCancelled { return }
+            isLoadingPurgeable = false
+            guard focusID == AppModel.purgeableNodeID else { return }
+            items.sort { $0.bytes > $1.bytes }
+            showPurgeableItems(items)
         }
-        
-        let sysCacheURL = URL(fileURLWithPath: "/Library/Caches")
-        if let contents = try? fm.contentsOfDirectory(at: sysCacheURL, includingPropertiesForKeys: nil) {
-            for url in contents {
-                let size = folderAllocatedSize(at: url)
-                if size >= 20 * 1024 * 1024 {
-                    items.append((name: "System: " + url.lastPathComponent, url: url, bytes: size))
-                }
-            }
-        }
-        
-        items.sort { $0.bytes > $1.bytes }
-        
-        let totalScanned = items.reduce(0) { $0 + $1.bytes }
-        if let vol = volumeInfo, vol.purgeable > totalScanned {
-            let poolBytes = vol.purgeable - totalScanned
-            items.append((name: "macOS APFS System Pool", url: nil, bytes: poolBytes))
-        }
-        
-        var newMap: [UInt32: (name: String, url: URL?, bytes: UInt64)] = [:]
+    }
+    
+    private func showPurgeableItems(_ items: [CacheItem]) {
         var nodes: [Node] = []
-        
-        for (i, item) in items.enumerated() {
-            let id = AppModel.purgeableItemBaseID + UInt32(i)
-            newMap[id] = item
-            let node = Node(
+        func addNode(id: UInt32, name: String, url: URL?, bytes: UInt64) {
+            purgeableItemMap[id] = (name: name, url: url, bytes: bytes)
+            nodes.append(Node(
                 id: id,
                 parent: AppModel.purgeableNodeID,
-                nameBytes: Array(item.name.utf8),
-                kind: 1,
+                nameBytes: Array(name.utf8),
+                kind: NodeKind.dir.rawValue,
                 flags: 0,
-                allocatedBytes: item.bytes,
-                logicalBytes: item.bytes,
+                allocatedBytes: bytes,
+                logicalBytes: bytes,
                 itemCount: 0,
                 children: 0..<0
-            )
-            nodes.append(node)
+            ))
         }
         
-        self.purgeableItemMap = newMap
-        self.currentChildren = nodes
+        for item in items {
+            let id = purgeableIDs[item.url] ?? AppModel.purgeableItemBaseID + 1 + UInt32(purgeableIDs.count)
+            purgeableIDs[item.url] = id
+            addNode(id: id, name: item.name, url: item.url, bytes: item.bytes)
+        }
+        
+        let itemBytes = items.reduce(0) { $0 + $1.bytes }
+        if let vol = volumeInfo, vol.purgeable > itemBytes {
+            addNode(id: AppModel.purgeableItemBaseID, name: "macOS APFS System Pool", url: nil, bytes: vol.purgeable - itemBytes)
+        }
+        currentChildren = nodes
         
         // Generate sunburst segments for depth 1
         var segs: [Segment] = []
         let total = Double(nodes.reduce(0) { $0 + $1.allocatedBytes })
-        if total > 0 {
-            var start = 0.0
-            for (idx, ch) in nodes.enumerated() {
-                let sweep = (Double(ch.allocatedBytes) / total) * 360.0
-                if sweep >= 0.5 {
-                    segs.append(Segment(
-                        nodeID: ch.id,
-                        ring: 1,
-                        startDegrees: start,
-                        endDegrees: start + sweep,
-                        kind: 1,
-                        hueKey: idx * 43
-                    ))
-                }
-                start += sweep
+        var start = 0.0
+        for (idx, node) in nodes.enumerated() where total > 0 {
+            let sweep = Double(node.allocatedBytes) / total * 360.0
+            if sweep >= 0.5 {
+                segs.append(Segment(nodeID: node.id, ring: 1, startDegrees: start, endDegrees: start + sweep, kind: node.kind, hueKey: idx))
             }
+            start += sweep
         }
-        self.currentSegments = segs
+        currentSegments = segs
     }
     
-    private func folderAllocatedSize(at url: URL) -> UInt64 {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey], options: [.skipsPackageDescendants]) else {
-            return 0
-        }
-        var total: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            if let vals = try? fileURL.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]) {
-                total += UInt64(vals.totalFileAllocatedSize ?? vals.fileAllocatedSize ?? 0)
-            }
-        }
-        return total
-    }
-    
+    /// Permanently deletes the user's cache folders, except those of running apps.
     public func purgeAllCaches() async {
-        let fm = FileManager.default
-        let userCacheURL = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches")
-        if let contents = try? fm.contentsOfDirectory(at: userCacheURL, includingPropertiesForKeys: nil) {
-            for url in contents {
-                try? fm.removeItem(at: url)
-            }
-        }
+        guard let store = treeStore, !isDeleting else { return }
+        isDeleting = true
+        defer { isDeleting = false }
         
-        let tempURL = fm.temporaryDirectory.appendingPathComponent("SpaceSweepPurge.tmp")
-        if let vol = volumeInfo, vol.purgeable > 0 {
-            if fm.createFile(atPath: tempURL.path, contents: nil), let handle = try? FileHandle(forWritingTo: tempURL) {
-                try? handle.truncate(atOffset: min(vol.purgeable, 30 * 1024 * 1024 * 1024))
-                try? handle.close()
-            }
-            try? fm.removeItem(at: tempURL)
-        }
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let result = await Task.detached {
+            CacheInspector.clear(CacheInspector.userCaches, keepingBundleIDs: running)
+        }.value
         
-        await MainActor.run {
-            self.volumeInfo = self.rootURL.flatMap { VolumeService.info(for: $0) }
-            self.updateFocus()
+        lastError = "Cleared \(result.cleared.count) cache folders."
+            + (result.kept.isEmpty ? "" : " Kept \(result.kept.count) that are in use or protected by macOS.")
+        
+        guard treeStore === store else { return }
+        let cleared = Set(result.cleared)
+        collectorNodes = collectorNodes.filter { id in
+            guard let url = purgeableItemMap[id]?.url else { return true }
+            return !cleared.contains(url)
         }
+        removeFromTree(result.cleared)
     }
 }

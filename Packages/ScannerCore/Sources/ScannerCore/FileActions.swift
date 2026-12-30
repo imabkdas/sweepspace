@@ -14,26 +14,42 @@ public enum ItemResult: Sendable, Equatable {
 }
 
 public struct FileActions {
+    /// Whether `path` is `ancestor` itself or lies inside it.
+    public static func isPath(_ path: String, inside ancestor: String) -> Bool {
+        path == ancestor || path.hasPrefix(ancestor.hasSuffix("/") ? ancestor : ancestor + "/")
+    }
+    
+    /// Resolves symlinks. Unlike `resolvingSymlinksInPath()`, keeps the `/private` prefix.
+    static func realPath(_ url: URL) -> String {
+        if let resolved = realpath(url.path, nil) {
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        return url.standardizedFileURL.path
+    }
+    
     public static func isProtected(_ url: URL) -> ProtectedReason? {
-        let resolved = url.resolvingSymlinksInPath()
-        let path = resolved.path
-        
+        let path = realPath(url)
         let lowerPath = path.lowercased()
         
-        if lowerPath == "/" { return .volumeRoot }
+        if lowerPath == "/" || VolumeService.isVolumeRoot(URL(fileURLWithPath: path)) { return .volumeRoot }
         
-        let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path.lowercased()
-        if lowerPath == home || lowerPath == home + "/" { return .userHome }
+        // The home folder, and any folder that contains it
+        let home = realPath(FileManager.default.homeDirectoryForCurrentUser).lowercased()
+        if isPath(home, inside: lowerPath) { return .userHome }
         
+        // Protected together with everything in them
         let systemPrefixes = [
-            "/system", "/usr", "/bin", "/sbin", "/library", "/private/var/db"
+            "/system", "/usr", "/bin", "/sbin", "/library", "/private/var/db", "/private/etc"
         ]
+        if systemPrefixes.contains(where: { isPath(lowerPath, inside: $0) }) { return .system }
         
-        for prefix in systemPrefixes {
-            if lowerPath == prefix || lowerPath.hasPrefix(prefix + "/") {
-                return .system
-            }
-        }
+        // Protected themselves, though items in them can be deleted
+        let systemFolders = [
+            "/applications", "/users", "/volumes", "/opt", "/cores",
+            "/private", "/private/var", "/private/var/folders", "/private/tmp", home + "/library"
+        ]
+        if systemFolders.contains(lowerPath) { return .system }
         
         var statBuf = stat()
         if lstat(path, &statBuf) == 0 {

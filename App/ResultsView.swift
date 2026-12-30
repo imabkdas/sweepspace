@@ -10,6 +10,9 @@ public struct ResultsView: View {
     @State private var showVirtualAlert = false
     @State private var virtualAlertTitle = ""
     @State private var virtualAlertMessage = ""
+    @State private var showPurgeConfirm = false
+    @State private var showDeleteConfirm = false
+    @State private var deleteCandidate: UInt32 = 0
     
     public var body: some View {
         HStack(spacing: 0) {
@@ -24,23 +27,18 @@ public struct ResultsView: View {
                         selectedID: model.selectedID,
                         onHover: { id in model.selectedID = id },
                         onSelect: { id in 
-                            if id != 0 { 
-                                if id == AppModel.purgeableNodeID {
-                                    model.drillIn(to: id)
-                                } else if id == UInt32.max || id == UInt32.max - 1 {
-                                    showVirtualExplanation(for: id)
-                                } else if id >= AppModel.purgeableItemBaseID {
-                                    model.selectedID = id
-                                } else {
-                                    model.drillIn(to: id) 
-                                }
-                            } 
+                            if id == UInt32.max || id == UInt32.max - 1 {
+                                showVirtualExplanation(for: id)
+                            } else {
+                                model.open(id)
+                            }
                         },
                         onUp: { model.goUp() },
                         onReveal: { id in model.revealInFinder(nodeID: id) },
                         onCollect: { id in model.addToCollector(nodeID: id) },
                         onTrash: { id in Task { await model.deleteNode(id, immediately: false) } },
-                        onDelete: { id in Task { await model.deleteNode(id, immediately: true) } }
+                        onDelete: { id in confirmDelete(id) },
+                        isActionable: { id in model.isActionable(id) }
                     )
                     
                     Text(formatSize(model.currentTotalBytes))
@@ -139,9 +137,13 @@ public struct ResultsView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Spacer()
-                            Button("⚡️ Purge Caches") {
-                                Task { await model.purgeAllCaches() }
+                            if model.isLoadingPurgeable {
+                                ProgressView().controlSize(.small)
                             }
+                            Button("⚡️ Purge Caches...") {
+                                showPurgeConfirm = true
+                            }
+                            .disabled(model.isDeleting)
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                         }
@@ -164,7 +166,7 @@ public struct ResultsView: View {
                     }
                     
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(model.currentChildren, id: \.id) { child in
                                 row(for: child)
                             }
@@ -185,7 +187,7 @@ public struct ResultsView: View {
                     .padding(.bottom, 8)
                     
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             if searchResults.isEmpty {
                                 Text("No matches found.")
                                     .foregroundColor(.secondary)
@@ -203,14 +205,39 @@ public struct ResultsView: View {
             .frame(width: 300)
             .background(Color.black.opacity(0.1))
         }
-        .onChange(of: searchText) { newValue in
+        .onChange(of: searchText) { _, newValue in
             performSearch(query: newValue)
+        }
+        .onChange(of: model.treeStore.map(ObjectIdentifier.init)) {
+            performSearch(query: searchText)
+        }
+        .alert("Clear all caches?", isPresented: $showPurgeConfirm) {
+            Button("Clear Caches", role: .destructive) {
+                Task { await model.purgeAllCaches() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes everything in your Library/Caches folder, except the caches of apps that are open.")
+        }
+        .alert("Delete \"\(model.name(for: deleteCandidate))\" immediately?", isPresented: $showDeleteConfirm) {
+            Button("Delete Immediately", role: .destructive) {
+                let id = deleteCandidate
+                Task { await model.deleteNode(id, immediately: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This skips the Trash and can't be undone.")
         }
         .alert(virtualAlertTitle, isPresented: $showVirtualAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(virtualAlertMessage)
         }
+    }
+    
+    private func confirmDelete(_ id: UInt32) {
+        deleteCandidate = id
+        showDeleteConfirm = true
     }
     
     private func showVirtualExplanation(for id: UInt32) {
@@ -229,7 +256,6 @@ public struct ResultsView: View {
     
     @ViewBuilder
     func row(for child: Node) -> some View {
-        let isVirtualRoot = (child.id == UInt32.max || child.id == UInt32.max - 1 || child.id == AppModel.purgeableNodeID)
         let isPurgeableItem = child.id >= AppModel.purgeableItemBaseID
         HStack {
             Circle()
@@ -265,41 +291,24 @@ public struct ResultsView: View {
             }
             if isPurgeableItem {
                 model.selectedID = child.id
-                return
-            }
-            if child.kind != 0 {
+            } else if child.kind == NodeKind.dir.rawValue {
                 model.drillIn(to: child.id)
                 searchText = ""
             } else {
-                model.drillIn(to: child.parent)
+                // Show the file in its folder
+                if model.focusID != child.parent {
+                    model.drillIn(to: child.parent)
+                }
                 model.selectedID = child.id
                 searchText = ""
             }
         }
         .contextMenu {
             if child.id == AppModel.purgeableNodeID {
-                Button("⚡️ Purge All Caches") {
-                    Task { await model.purgeAllCaches() }
+                Button("⚡️ Purge All Caches...") {
+                    showPurgeConfirm = true
                 }
-            } else if isPurgeableItem {
-                if model.purgeableItemMap[child.id]?.url != nil {
-                    Button("Reveal in Finder") {
-                        model.revealInFinder(nodeID: child.id)
-                    }
-                }
-                Button("Move to Collector Tray") {
-                    model.addToCollector(nodeID: child.id)
-                }
-                if model.purgeableItemMap[child.id]?.url != nil {
-                    Divider()
-                    Button("Move to Trash") {
-                        Task { await model.deleteNode(child.id, immediately: false) }
-                    }
-                    Button("Delete Immediately") {
-                        Task { await model.deleteNode(child.id, immediately: true) }
-                    }
-                }
-            } else if !isVirtualRoot {
+            } else if model.isActionable(child.id) {
                 Button("Reveal in Finder") {
                     model.revealInFinder(nodeID: child.id)
                 }
@@ -310,8 +319,8 @@ public struct ResultsView: View {
                 Button("Move to Trash") {
                     Task { await model.deleteNode(child.id, immediately: false) }
                 }
-                Button("Delete Immediately") {
-                    Task { await model.deleteNode(child.id, immediately: true) }
+                Button("Delete Immediately...") {
+                    confirmDelete(child.id)
                 }
             }
         }
@@ -331,20 +340,19 @@ public struct ResultsView: View {
             for node in store.nodes {
                 if Task.isCancelled { return }
                 // Skip empty roots or small useless things to keep search clean
-                if node.id == 0 { continue }
+                if node.id == 0 || node.isRemoved { continue }
                 if node.allocatedBytes == 0 { continue }
                 
                 let name = String(decoding: node.nameBytes, as: UTF8.self).lowercased()
                 if name.contains(lowerQuery) {
                     results.append(node)
-                    if results.count >= 100 { break } // Limit to 100 results for speed
                 }
             }
             
             // Sort by size descending
             results.sort { $0.allocatedBytes > $1.allocatedBytes }
             
-            let finalResults = results
+            let finalResults = Array(results.prefix(100)) // The 100 largest
             await MainActor.run {
                 if !Task.isCancelled {
                     self.searchResults = finalResults
@@ -361,7 +369,7 @@ public struct ResultsView: View {
     }
     
     func colorForNode(_ node: Node) -> Color {
-        if let seg = model.currentSegments.first(where: { $0.nodeID == node.id }) {
+        if let seg = model.currentSegments.first(where: { $0.nodeID == node.id && $0.kind != NodeKind.smallerObjects.rawValue }) {
             return Theme.color(for: seg.hueKey, ring: 1, kind: seg.kind)
         }
         return Theme.color(for: Int(node.id) % 12, ring: 1, kind: node.kind)

@@ -24,7 +24,7 @@ public struct CollectorView: View {
                 }) {
                     Text("Delete...")
                 }
-                .disabled(model.collectorNodes.isEmpty)
+                .disabled(model.collectorNodes.isEmpty || model.isDeleting)
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
             }
@@ -34,7 +34,7 @@ public struct CollectorView: View {
             if !model.collectorNodes.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
-                        ForEach(Array(model.collectorNodes), id: \.self) { nodeID in
+                        ForEach(model.collectorNodes.sorted(), id: \.self) { nodeID in
                             HStack {
                                 Text(model.name(for: nodeID))
                                     .lineLimit(1)
@@ -70,18 +70,7 @@ public struct CollectorView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will free up \(formatSize(model.collectorTotalSize)) of disk space.")
-        }
-        .alert(
-            "Deletion Error",
-            isPresented: Binding(
-                get: { model.lastError != nil },
-                set: { if !$0 { model.lastError = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.lastError ?? "")
+            Text("These items use \(formatSize(model.collectorTotalSize)). Items in the Trash still take up space until you empty it. Delete Immediately can't be undone.")
         }
     }
     
