@@ -8,7 +8,7 @@ struct Glide {
     
     mutating func move(to value: Double) {
         let now = Date()
-        start = value(at: now)
+        start = self.value(at: now)
         target = value
         date = now
     }
