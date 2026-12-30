@@ -111,10 +111,7 @@ struct VolumeRow: View {
             Button("Scan") {
                 onScan()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.gray.opacity(0.2))
-            .foregroundColor(.primary)
-            .controlSize(.large)
+            .buttonStyle(SecondaryButtonStyle())
         }
         .padding()
         .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
