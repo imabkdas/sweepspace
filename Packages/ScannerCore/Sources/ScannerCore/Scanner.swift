@@ -182,6 +182,17 @@ private struct DirectoryWorker: Sendable {
         return listing
     }
     
+    /// The space used by `path` and everything in it. 0 for symlinks and missing items.
+    func totalSize(of path: [CChar]) -> UInt64 {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { return 0 }
+        var entry = DirectoryListing.Entry(
+            name: [], kind: .dir, allocated: Self.allocatedSize(info), logical: 0, path: path
+        )
+        if info.st_mode & S_IFMT == S_IFDIR { addPackageContents(to: &entry) }
+        return entry.allocated
+    }
+    
     /// Adds up everything in a package without creating nodes for its contents.
     private func addPackageContents(to entry: inout DirectoryListing.Entry) {
         var allocated: UInt64 = 0
@@ -244,6 +255,15 @@ private struct DirectoryWorker: Sendable {
     
     private static func logicalSize(_ info: stat) -> UInt64 {
         UInt64(max(0, info.st_size))
+    }
+}
+
+/// Measures single items without keeping a tree. Does blocking work, so call it off the main thread.
+public enum DiskUsage {
+    /// The disk space used by an item and its contents. Never follows symlinks or enters other volumes.
+    public static func allocatedSize(of url: URL) -> UInt64 {
+        let path = Array(url.standardizedFileURL.path.utf8CString)
+        return DirectoryWorker(rootPath: path, options: ScanOptions()).totalSize(of: path)
     }
 }
 

@@ -62,38 +62,52 @@ public struct FileActions {
         return nil
     }
     
-    public static func trash(_ urls: [URL]) -> [ItemResult] {
+    /// Moves items to the Trash. Refuses protected items and anything that touches `excluded`.
+    public static func trash(_ urls: [URL], excluding excluded: [String] = []) -> [ItemResult] {
+        trashRecording(urls, excluding: excluded).results
+    }
+    
+    /// Like `trash`, and also says where each item went, so that it can be put back (F11.2).
+    public static func trashRecording(_ urls: [URL], excluding excluded: [String] = []) -> (results: [ItemResult], records: [TrashedItem]) {
         var results: [ItemResult] = []
+        var records: [TrashedItem] = []
         for url in urls {
-            if let reason = isProtected(url) {
-                results.append(.failure(url, reason.rawValue))
+            if let reason = refusal(for: url, excluding: excluded) {
+                results.append(.failure(url, reason))
                 continue
             }
             do {
                 var outURL: NSURL?
                 try FileManager.default.trashItem(at: url, resultingItemURL: &outURL)
                 results.append(.success(url))
+                if let trashed = outURL as URL? {
+                    records.append(TrashedItem(original: url, trashed: trashed))
+                }
             } catch {
                 results.append(.failure(url, error.localizedDescription))
             }
         }
-        return results
+        return (results, records)
     }
     
-    public static func deleteNow(_ urls: [URL]) -> [ItemResult] {
-        var results: [ItemResult] = []
-        for url in urls {
-            if let reason = isProtected(url) {
-                results.append(.failure(url, reason.rawValue))
-                continue
-            }
+    /// Deletes items without the Trash. Refuses the same items as `trash`.
+    public static func deleteNow(_ urls: [URL], excluding excluded: [String] = []) -> [ItemResult] {
+        urls.map { url in
+            if let reason = refusal(for: url, excluding: excluded) { return .failure(url, reason) }
             do {
                 try FileManager.default.removeItem(at: url)
-                results.append(.success(url))
+                return .success(url)
             } catch {
-                results.append(.failure(url, error.localizedDescription))
+                return .failure(url, error.localizedDescription)
             }
         }
-        return results
+    }
+    
+    private static func refusal(for url: URL, excluding excluded: [String]) -> String? {
+        if let reason = isProtected(url) { return reason.rawValue }
+        if ExclusionList.touches(realPath(url), excluded) || ExclusionList.touches(url.path, excluded) {
+            return "This is on your list of things never to clean."
+        }
+        return nil
     }
 }
