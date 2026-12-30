@@ -118,10 +118,15 @@ final class CheckModel {
     
     /// Reads memory and free space once, and notifies about what changed.
     func check() async {
-        guard !isChecking, let memory = SystemMonitor.memory(), let volume = VolumeService.info(for: HistoryModel.root),
+        guard !isChecking, var memory = SystemMonitor.memory(), let volume = VolumeService.info(for: HistoryModel.root),
               volume.capacity > 0 else { return }
         isChecking = true
         defer { isChecking = false }
+        if memory.pressure == .critical {
+            // A peak of a moment is not worth a notification.
+            try? await Task.sleep(for: .seconds(10))
+            memory = SystemMonitor.memory() ?? memory
+        }
         
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier > 0 }
         let pids = Set(running.map(\.processIdentifier))

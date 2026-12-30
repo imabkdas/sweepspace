@@ -71,7 +71,7 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F17.3 Battery temperature is not shown, because macOS 27 no longer reports it.
 - F17.4 The menu bar panel is off by default.
 
-- F17.5 The gauges move only while the window is in front, at 30 frames a second at most. They stand still if the user prefers less motion in macOS.
+- F17.5 The gauges move only while the window is in front. Core Animation moves them, so that the app itself does not draw every frame. They stand still if the user prefers less motion in macOS.
 
 ### F18. Scheduled checks
 

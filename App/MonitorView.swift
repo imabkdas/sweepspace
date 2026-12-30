@@ -21,10 +21,10 @@ final class MonitorModel {
     private(set) var power: PowerReading?
     private(set) var apps: [AppUsage] = []
     
-    // The same figures for the gauges
-    private(set) var memoryShare = Glide()
-    private(set) var coreLoads: [Glide] = []
-    private(set) var charge = Glide()
+    /// The load of each core, from 0 to 1.
+    private(set) var coreLoads: [Double] = []
+    /// Changes only when two readings in a row agree, because macOS can switch back and forth within a second.
+    private(set) var pressure: MemoryReading.Pressure?
     private var ticks: ProcessorTicks?
     private var coreTicks: [ProcessorTicks] = []
     
@@ -34,11 +34,10 @@ final class MonitorModel {
         ticks = SystemMonitor.processor()
         coreTicks = SystemMonitor.cores()
         while !Task.isCancelled {
-            memory = SystemMonitor.memory()
-            if let memory, memory.total > 0 { memoryShare.move(to: Double(memory.used) / Double(memory.total)) }
-            let now = SystemMonitor.power()
-            if let now, now.charge != power?.charge { charge.move(to: now.charge) }
-            power = now
+            let now = SystemMonitor.memory()
+            if pressure == nil || now?.pressure == memory?.pressure { pressure = now?.pressure }
+            memory = now
+            power = SystemMonitor.power()
             if includingApps { await readApps() }
             try? await Task.sleep(for: .seconds(load == nil ? 1 : 3))
             readProcessor()
@@ -52,8 +51,7 @@ final class MonitorModel {
         }
         let now = SystemMonitor.cores()
         if now.count == coreTicks.count {
-            if coreLoads.count != now.count { coreLoads = now.map { _ in Glide() } }
-            for index in now.indices { coreLoads[index].move(to: now[index].load(since: coreTicks[index])) }
+            coreLoads = zip(now, coreTicks).map { $0.load(since: $1) }
         }
         coreTicks = now
     }
@@ -83,8 +81,8 @@ struct MonitorView: View {
         Page(title: "Memory and Battery", subtitle: "Live while this screen is open") {
             HStack(alignment: .top, spacing: 18) {
                 stat("Memory", model.memory.map { "\(memorySize($0.used)) of \(memorySize($0.total))" } ?? "…",
-                     model.memory.map { "\(pressure($0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "") {
-                    MemoryGauge(used: model.memoryShare, color: pressureColor)
+                     model.memory.map { "\(pressure(model.pressure ?? $0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "") {
+                    MemoryGauge(used: model.memory.map { Double($0.used) / Double(max(1, $0.total)) } ?? 0, color: pressureColor)
                 }
                 stat("Processor", model.load.map { "\(Int(($0 * 100).rounded()))%" } ?? "…",
                      "Average of \(ProcessInfo.processInfo.activeProcessorCount) cores") {
@@ -94,7 +92,7 @@ struct MonitorView: View {
                     stat("Battery", "\(Int((power.charge * 100).rounded()))% \(power.isCharging ? "and charging" : "charged")",
                          (power.isPluggedIn && !power.isCharging ? "Plugged in. " : "")
                             + (model.battery.map { "Estimated health \($0.health)%, \($0.cycles) cycles." } ?? "")) {
-                        BatteryGauge(charge: model.charge, isCharging: power.isCharging)
+                        BatteryGauge(charge: power.charge, isCharging: power.isCharging)
                     }
                 }
             }
@@ -145,7 +143,7 @@ struct MonitorView: View {
     }
     
     private var pressureColor: Color {
-        switch model.memory?.pressure {
+        switch model.pressure {
         case .critical: Palette.decision
         case .warning: Palette.download
         default: Palette.accent
