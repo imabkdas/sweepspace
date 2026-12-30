@@ -71,13 +71,44 @@ func makeFile(_ root: URL, _ path: String, _ text: String = "x", daysAgo: Double
     
     @Test func skipsCachesOfOpenAndAppleApps() async throws {
         try await withTestFolder { home in
-            for name in ["com.maker.closed", "com.maker.open", "com.maker.open.helper", "com.apple.Safari", "Homebrew"] {
+            for name in ["com.maker.closed", "com.maker.open", "com.maker.open.helper", "com.apple.Safari", "GeoServices", "Homebrew"] {
                 try makeFile(home, "Library/Caches/\(name)/a")
             }
             let report = await report(home, open: ["com.maker.Open"])
-            let caches = try #require(report.targets.first { $0.group == .appCaches })
+            let caches = try #require(report.targets.first { $0.group == .otherCaches })
+            #expect(caches.risk == .decision)
             #expect(caches.urls.map(\.lastPathComponent) == ["com.maker.closed"])
             #expect(report.targets.contains { $0.toolkit == "Homebrew" })
+        }
+    }
+    
+    /// F12.4: only caches that are known to hold nothing else are safe.
+    @Test func safeCachesLeaveOutEditorHistory() async throws {
+        try await withTestFolder { home in
+            for name in ["Google/Chrome", "Google/AndroidStudio2026.1", "JetBrains/IntelliJIdea2026.2", "node-gyp", "Unknown"] {
+                try makeFile(home, "Library/Caches/\(name)/a")
+            }
+            let targets = await report(home).targets
+            let safe = targets.filter { $0.risk == .safe }
+            #expect(safe.flatMap(\.urls).map(\.lastPathComponent) == ["Chrome"])
+            #expect(safe.first?.usedBy == ["com.google.Chrome"])
+            let editors = try #require(targets.first { $0.id == "Caches/editors" })
+            #expect(editors.risk == .decision)
+            #expect(editors.urls.count == 2)
+            #expect(!targets.flatMap(\.urls).contains { $0.lastPathComponent == "Unknown" })
+        }
+    }
+    
+    /// Work on one part of a repository keeps the other parts in use.
+    @Test func judgesARepositoryAsAWhole() async throws {
+        try await withTestFolder { home in
+            try makeFile(home, "Code/shop/.git/HEAD", daysAgo: 200)
+            try makeFile(home, "Code/shop/web/package.json", daysAgo: 200)
+            try makeFile(home, "Code/shop/web/node_modules/a/index.js")
+            try makeFile(home, "Code/shop/server/main.py", daysAgo: 3)
+            let report = await report(home)
+            #expect(report.projects.map(\.isActive) == [true])
+            #expect(report.targets.isEmpty)
         }
     }
     

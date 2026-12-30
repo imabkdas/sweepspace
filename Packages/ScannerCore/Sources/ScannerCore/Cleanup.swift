@@ -14,7 +14,7 @@ public enum CleanupRisk: Int, Sendable, CaseIterable {
 public enum CleanupGroup: Int, Sendable, CaseIterable, Identifiable {
     case buildFiles, appCaches
     case packageCaches, idleDependencies, models
-    case virtualDevices, environments, installers, archives
+    case virtualDevices, environments, installers, archives, otherCaches
     
     public var id: Int { rawValue }
     
@@ -22,7 +22,7 @@ public enum CleanupGroup: Int, Sendable, CaseIterable, Identifiable {
         switch self {
         case .buildFiles, .appCaches: .safe
         case .packageCaches, .idleDependencies, .models: .download
-        case .virtualDevices, .environments, .installers, .archives: .decision
+        case .virtualDevices, .environments, .installers, .archives, .otherCaches: .decision
         }
     }
     
@@ -37,13 +37,14 @@ public enum CleanupGroup: Int, Sendable, CaseIterable, Identifiable {
         case .environments: "Python environments in idle projects"
         case .installers: "Old installers"
         case .archives: "Archives, logs and local packages"
+        case .otherCaches: "Other app caches"
         }
     }
     
     public var detail: String {
         switch self {
         case .buildFiles: "The next build is slower once."
-        case .appCaches: "Temporary files of apps that are closed. Apps load a little slower the first time."
+        case .appCaches: "Temporary files of browsers and other known apps. They load a little slower the first time."
         case .packageCaches: "Downloaded again when a project needs them."
         case .idleDependencies: "Install the packages again to bring them back."
         case .models: "Large files that you can download again."
@@ -51,6 +52,7 @@ public enum CleanupGroup: Int, Sendable, CaseIterable, Identifiable {
         case .environments: "Packages that you added by hand may not be listed anywhere else."
         case .installers: "DMG, PKG and XIP files in Downloads, older than 90 days."
         case .archives: "These cannot be made again."
+        case .otherCaches: "Some apps keep more than temporary files here."
         }
     }
 }
@@ -222,6 +224,9 @@ public struct CleanupInspector: Sendable {
         add("Xcode", .packageCaches, "CocoaPods cache", "Shared by all projects.", "Downloaded again by the next pod install.",
             [path("Library/Caches/CocoaPods")])
         
+        add("Xcode", .packageCaches, "Swift package cache", "Shared by all projects.", "Downloaded again when a project needs it.",
+            [path("Library/Caches/org.swift.swiftpm")], usedBy: xcode)
+        
         let studio = ["com.google.android.studio"]
         add("Android", .packageCaches, "Gradle caches", "Gradle also removes unused parts after 30 days.",
             "The next build downloads what it needs.",
@@ -231,7 +236,7 @@ public struct CleanupInspector: Sendable {
         add("Flutter", .packageCaches, "Pub cache", "Shared by all projects.", "Run flutter pub get in a project to bring it back.",
             [path(".pub-cache/hosted"), path(".pub-cache/hosted-hashes"), path(".pub-cache/git")])
         add("Node.js", .packageCaches, "npm cache", "npm fills it again.", "The next install downloads more.",
-            [path(".npm/_cacache"), path(".npm/_npx")])
+            [path(".npm/_cacache"), path(".npm/_npx"), path("Library/Caches/node-gyp")])
         add("Node.js", .packageCaches, "Yarn and pnpm caches", "Filled again by the next install.", "The next install downloads more.",
             [path("Library/Caches/Yarn"), path("Library/Caches/pnpm")])
         add("Node.js", .packageCaches, "Playwright browsers", "Browsers for automated tests.", "Run npx playwright install to bring them back.",
@@ -254,8 +259,7 @@ public struct CleanupInspector: Sendable {
             Self.contents(of: path("Downloads")).filter {
                 ["dmg", "pkg", "xip"].contains($0.pathExtension.lowercased()) && isOlder($0, days: 90)
             })
-        add(nil, .appCaches, "App caches", "Temporary files in Library/Caches.", "Apps load a little slower the first time.", appCaches())
-        return targets
+        return targets + cacheTargets()
     }
     
     private func isOlder(_ url: URL, days: Double) -> Bool {
@@ -271,15 +275,61 @@ public struct CleanupInspector: Sendable {
         }
     }
     
-    /// Caches of apps that are closed. Leaves out Apple's own, and those that another target covers.
-    private func appCaches() -> [URL] {
-        let covered = ["cocoapods", "yarn", "pnpm", "pip", "homebrew", "ms-playwright"]
-        return Self.contents(of: path("Library/Caches")).filter { url in
+    /// Caches that are known to hold nothing but copies, with the app that uses them (F12.4).
+    private static let knownCaches: [(name: String, folder: String, app: String)] = [
+        ("Google Chrome", "Google/Chrome", "com.google.Chrome"),
+        ("Brave", "BraveSoftware/Brave-Browser", "com.brave.Browser"),
+        ("Microsoft Edge", "Microsoft Edge", "com.microsoft.edgemac"),
+        ("Firefox", "Firefox", "org.mozilla.firefox"),
+        ("Arc", "Arc", "company.thebrowser.Browser"),
+        ("Opera", "com.operasoftware.Opera", "com.operasoftware.Opera"),
+        ("Vivaldi", "Vivaldi", "com.vivaldi.Vivaldi"),
+        ("Spotify", "com.spotify.client", "com.spotify.client"),
+        ("Slack", "com.tinyspeck.slackmacgap", "com.tinyspeck.slackmacgap"),
+        ("Discord", "com.hnc.Discord", "com.hnc.Discord"),
+        ("Visual Studio Code", "com.microsoft.VSCode", "com.microsoft.VSCode"),
+        ("Postman", "com.postmanlabs.mac", "com.postmanlabs.mac")
+    ]
+    
+    private func cacheTargets() -> [CleanupTarget] {
+        let caches = path("Library/Caches")
+        var targets = Self.knownCaches.compactMap { cache -> CleanupTarget? in
+            let url = caches.appendingPathComponent(cache.folder)
+            guard Self.isRealItem(url) else { return nil }
+            return CleanupTarget(
+                id: "Caches/\(cache.folder)", toolkit: nil, group: .appCaches, name: "\(cache.name) cache",
+                detail: "Temporary files.", after: "The app loads a little slower the first time.",
+                urls: [url], usedBy: [cache.app]
+            )
+        }
+        
+        // These folders also hold the editors' record of local edits, which exists nowhere else.
+        let editors = Self.contents(of: caches.appendingPathComponent("JetBrains"))
+            + Self.contents(of: caches.appendingPathComponent("Google")).filter { $0.lastPathComponent.hasPrefix("AndroidStudio") }
+        if !editors.isEmpty {
+            targets.append(CleanupTarget(
+                id: "Caches/editors", toolkit: nil, group: .otherCaches, name: "JetBrains and Android Studio caches",
+                detail: "Includes the local history of your edits.", after: "The local history of these editors is gone.",
+                urls: editors, usedBy: ["com.google.android.studio"]
+            ))
+        }
+        
+        // Only names that are bundle IDs. Many of Apple's own folders here have plain names.
+        let known = Set(Self.knownCaches.map { $0.folder.lowercased() })
+        let others = Self.contents(of: caches).filter { url in
             let name = url.lastPathComponent.lowercased()
-            if name.hasPrefix(".") || name.hasPrefix("com.apple.") || covered.contains(name) { return false }
-            if name.hasPrefix("com.example.spacesweep") { return false }
+            guard ApplicationInspector.looksLikeBundleID(name), !known.contains(name), !name.hasPrefix("com.apple."),
+                  !name.hasPrefix("com.example.spacesweep"), name != "org.swift.swiftpm" else { return false }
             return !openApps.contains { name == $0 || name.hasPrefix($0 + ".") }
         }
+        if !others.isEmpty {
+            targets.append(CleanupTarget(
+                id: "Caches/others", toolkit: nil, group: .otherCaches, name: "Caches of other closed apps",
+                detail: "SpaceSweep does not know what these apps keep here.", after: "Most apps make these files again.",
+                urls: others, usedBy: others.map(\.lastPathComponent)
+            ))
+        }
+        return targets
     }
     
     // MARK: Android

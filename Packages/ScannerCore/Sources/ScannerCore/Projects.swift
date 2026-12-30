@@ -72,20 +72,29 @@ struct ProjectFinder {
     
     func projects(in root: URL) -> [DeveloperProject] {
         var found: [DeveloperProject] = []
-        var pending = [(root, 0)]
-        while let (folder, depth) = pending.popLast(), !Task.isCancelled {
+        var changes: [String: Date?] = [:]
+        var pending: [(folder: URL, depth: Int, repository: URL?)] = [(root, 0, nil)]
+        while let (folder, depth, outer) = pending.popLast(), !Task.isCancelled {
             let names = Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-            found += artifacts(in: folder, names: names)
+            // Parts of one repository count as one project: work on any of them keeps all of them in use.
+            let repository = names.contains(".git") && depth > 0 ? (outer ?? folder) : outer
+            found += artifacts(in: folder, names: names) {
+                let project = repository ?? folder
+                if let known = changes[project.path] { return known }
+                let change = Self.lastChange(in: project)
+                changes[project.path] = .some(change)
+                return change
+            }
             guard depth < maxDepth else { continue }
             for name in names where !name.hasPrefix(".") && !Self.skipped.contains(name) {
                 let url = folder.appendingPathComponent(name)
-                if Self.isFolder(url) { pending.append((url, depth + 1)) }
+                if Self.isFolder(url) { pending.append((url, depth + 1, repository)) }
             }
         }
         return found
     }
     
-    private func artifacts(in folder: URL, names: Set<String>) -> [DeveloperProject] {
+    private func artifacts(in folder: URL, names: Set<String>, lastChange findChange: () -> Date?) -> [DeveloperProject] {
         var matches: [(DeveloperProject.Kind, String)] = []
         if names.contains("pubspec.yaml"), names.contains("build") { matches.append((.flutter, "build")) }
         if names.contains("package.json"), names.contains("node_modules") { matches.append((.node, "node_modules")) }
@@ -98,7 +107,7 @@ struct ProjectFinder {
         matches.removeAll { !Self.isFolder(folder.appendingPathComponent($0.1)) }
         guard !matches.isEmpty else { return [] }
         
-        let lastChange = Self.lastChange(in: folder) ?? now
+        let lastChange = findChange() ?? now
         return matches.map { kind, name in
             DeveloperProject(
                 kind: kind, folder: folder, artifact: folder.appendingPathComponent(name), lastChange: lastChange,

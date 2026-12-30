@@ -33,13 +33,13 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F12.1 Items are sorted into three risks: Safe (made again on this Mac), Needs a download, and Your decision (cannot be made again, or holds data).
 - F12.2 Only safe items are ticked for the user.
 - F12.3 All rules run on the Mac. No network calls.
-- F12.4 Nothing clears all caches at once without review. Apple's caches and those of open apps are left out.
+- F12.4 Nothing clears all caches at once without review. Only caches that are known to hold nothing else count as safe. Caches of other apps are "Your decision", because some hold data such as an editor's local history. Apple's caches and those of open apps are left out.
 
 ### F13. Developer files
 
 - F13.1 Covers Xcode, Android, Flutter, Node.js, Python, Godot, Homebrew, Java, .NET and AI tools.
 - F13.2 A project folder is only offered if the project's marker file is next to it, such as `pubspec.yaml` next to `build`.
-- F13.3 Projects in use are skipped. A project is idle after 7 days (Flutter), 30 days (Godot) or 60 days (Node.js and Python) without changes.
+- F13.3 Projects in use are skipped. A project is idle after 7 days (Flutter), 30 days (Godot) or 60 days (Node.js and Python) without changes. All parts of one Git repository count as one project.
 - F13.4 Simulators are deleted with `simctl` only. They skip the Trash, so the user has to agree to that separately.
 - F13.5 Git data is never offered. Docker's size is shown, but nothing of it is offered.
 
