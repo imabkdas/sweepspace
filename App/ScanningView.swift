@@ -13,7 +13,7 @@ public struct ScanningView: View {
                 animation
                     .accessibilityHidden(true)
                 
-                Text(formatSize(model.scannedBytes))
+                Text(model.scannedFiles == 0 ? "Starting…" : formatSize(model.scannedBytes))
                     .font(.system(size: 17, weight: .semibold).monospacedDigit())
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -147,9 +147,9 @@ struct ScanBurst: View {
     private func drawSlices(
         in context: GraphicsContext, center: CGPoint, radius: Double, elapsed: Double?, beam: Double?
     ) {
-        // Logarithmic, so that a small folder and a full disk both show growth.
+        // Rises quickly at first, then keeps going until about 1.5 million items (a full disk).
         // The time limit makes the first slices unfold instead of popping in.
-        let found = min(1, log10(Double(scannedFiles) + 1) / 6)
+        let found = min(1, pow(Double(scannedFiles) / 1_500_000, 0.3))
         let growth = min(found, (elapsed ?? .infinity) / 2.5)
         
         for slice in Self.slices {
@@ -169,7 +169,7 @@ struct ScanBurst: View {
             
             let glow = beam.map { Self.glow(at: (slice.start + slice.end) / 2, beam: $0) } ?? 0.6
             let color = Theme.color(for: slice.hueKey, ring: slice.ring, kind: 0)
-            context.fill(path, with: .color(color.opacity(0.25 + 0.75 * glow)))
+            context.fill(path, with: .color(color.opacity(0.4 + 0.6 * glow)))
             context.stroke(path, with: .color(.black.opacity(0.35)), lineWidth: 0.5)
         }
     }
@@ -185,9 +185,9 @@ struct ScanBurst: View {
     
     private func drawBeam(in context: GraphicsContext, center: CGPoint, radius: Double, angle: Double) {
         let trail = Gradient(stops: [
-            .init(color: .primary.opacity(0), location: 0),
-            .init(color: .primary.opacity(0), location: 0.8),
-            .init(color: .primary.opacity(0.2), location: 1),
+            .init(color: .white.opacity(0), location: 0),
+            .init(color: .white.opacity(0), location: 0.8),
+            .init(color: .white.opacity(0.25), location: 1),
         ])
         let rim = radius * 0.96
         context.fill(
@@ -208,7 +208,7 @@ struct ScanBurst: View {
             
             // Accelerates towards the centre along a slight curve.
             func position(_ age: Double) -> CGPoint {
-                point(center, radius * 0.98 - (radius * 0.98 - hole) * age * age, spark.angle + age * 0.5)
+                point(center, radius * 0.96 - (radius * 0.96 - hole) * age * age, spark.angle + age * 0.5)
             }
             let color = Theme.color(for: spark.hueKey, ring: 5, kind: 0)
             let opacity = min(1, age * 6)
