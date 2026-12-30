@@ -20,6 +20,8 @@ public struct RelatedFile: Sendable, Identifiable, Equatable {
     /// Whether it can hold documents or accounts. Such files are not ticked for the user.
     public let holdsUserData: Bool
     public var bytes: UInt64
+    /// False if macOS does not let the app look inside, so that `bytes` says nothing.
+    public var isReadable = true
     
     public var id: String { url.path }
 }
@@ -66,7 +68,7 @@ public struct ApplicationInspector: Sendable {
             apps[index].related = entries.filter { entry in
                 if entry.kind == "App data", entry.name == app.name { return true }
                 return Self.owner(of: entry.name, among: ids) == app.bundleID
-            }.map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
+            }.map { relatedFile($0.url, $0.kind, holdsUserData: $0.holdsUserData) }
             apps[index].related += folders(namedAfterMakerOf: apps[index])
         }
         return apps.sorted { $0.bytes + $0.relatedBytes > $1.bytes + $1.relatedBytes }
@@ -81,7 +83,7 @@ public struct ApplicationInspector: Sendable {
                 }
             }
             .filter { file in CleanupInspector.isRealItem(file.url) && !app.related.contains { $0.url.path == file.url.path } }
-            .map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
+            .map { relatedFile($0.url, $0.kind, holdsUserData: $0.holdsUserData) }
     }
     
     /// Files whose app seems to be gone. Leaves out Apple's, and those of any maker with an app still installed.
@@ -91,9 +93,23 @@ public struct ApplicationInspector: Sendable {
             guard Self.looksLikeBundleID(entry.name) else { return false }
             let maker = Self.maker(of: entry.name)
             return maker != "com.apple" && maker != "org.swift" && !makers.contains(maker) && !isInstalled(entry.name)
-        }.map { RelatedFile(url: $0.url, kind: $0.kind, holdsUserData: $0.holdsUserData, bytes: measure($0.url)) }
+        }.map { relatedFile($0.url, $0.kind, holdsUserData: $0.holdsUserData) }
             .filter { $0.bytes >= 1_000_000 }
             .sorted { $0.bytes > $1.bytes }
+    }
+    
+    private func relatedFile(_ url: URL, _ kind: String, holdsUserData: Bool) -> RelatedFile {
+        RelatedFile(
+            url: url, kind: kind, holdsUserData: holdsUserData, bytes: measure(url),
+            isReadable: FileManager.default.isReadableFile(atPath: url.path) && Self.canList(url)
+        )
+    }
+    
+    /// Asks for the contents, because macOS can block a folder whose permissions allow reading.
+    private static func canList(_ url: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else { return true }
+        return (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
     }
     
     private func bundles() -> [InstalledApp] {

@@ -286,9 +286,11 @@ final class CleanupModel {
         saveRecords()
         isReviewing = false
         if let reason {
+            let shown = left.prefix(3).map(\.original.lastPathComponent) + (left.count > 3 ? ["\(left.count - 3) more"] : [])
+            let names = shown.formatted(.list(type: .and))
             let failed = results.count { if case .failure = $0 { true } else { false } }
             message = "\(failed) of \(results.count) items could not be \(verb).\n\n\(reason)"
-                + (left.isEmpty ? "" : "\n\nYou can still find \(left.count == 1 ? "it" : "them") in the Trash.")
+                + (left.isEmpty ? "" : "\n\nStill in the Trash: \(names).")
         }
     }
     

@@ -25,6 +25,7 @@ public struct StartView: View {
                         model.startScan(url: url)
                     }
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.plain)

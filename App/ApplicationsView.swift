@@ -54,7 +54,8 @@ final class ApplicationsModel {
             guard selected.contains(file.id), seen.insert(file.id).inserted else { return }
             items.append(ReviewItem(
                 id: file.id, name: name, path: displayPath(file.url),
-                after: file.holdsUserData ? "Documents and accounts of the app may be in here." : "The app makes this again if you install it again.",
+                after: (file.holdsUserData ? "Documents and accounts of the app may be in here." : "The app makes this again if you install it again.")
+                    + (file.isReadable ? "" : " Its size is unknown without Full Disk Access."),
                 bytes: file.bytes, urls: [file.url], usedBy: usedBy
             ))
         }
@@ -166,7 +167,8 @@ struct ApplicationsView: View {
             }
             .font(.callout)
             Spacer()
-            Text(formatSize(file.bytes)).monospacedDigit()
+            Text(file.isReadable ? formatSize(file.bytes) : "Size unknown").monospacedDigit()
+                .help(file.isReadable ? "" : "SpaceSweep needs Full Disk Access to measure this.")
         }
         .contextMenu {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
