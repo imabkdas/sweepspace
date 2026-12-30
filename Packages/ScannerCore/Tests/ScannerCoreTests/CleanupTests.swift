@@ -320,7 +320,7 @@ func makeFile(_ root: URL, _ path: String, _ text: String = "x", daysAgo: Double
             let chrome = try #require(inspector.apps().first)
             #expect(chrome.related.map(\.url.lastPathComponent) == ["Chrome", "Chrome"])
             #expect(chrome.related.map(\.holdsUserData) == [false, true])
-            #expect(chrome.related.allSatisfy(\.isReadable))
+            #expect(chrome.related.map(\.isReadable) == [true, true])
         }
     }
     
