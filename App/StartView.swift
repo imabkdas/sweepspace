@@ -5,7 +5,6 @@ import ScannerCore
 public struct StartView: View {
     @Bindable var model: AppModel
     
-    @State private var showSettings = false
     @State private var volumes: [URL] = []
     
     public var body: some View {
@@ -15,33 +14,10 @@ public struct StartView: View {
                     .font(.headline)
                     .foregroundColor(.secondary)
                 Spacer()
-                Button(action: { showSettings = true }) {
-                    Image(systemName: "gearshape")
-                        .font(.title2)
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
             }
             .padding()
             
-            if !Permissions.hasFullDiskAccess() {
-                VStack(spacing: 8) {
-                    Text("Degraded Mode: Missing Full Disk Access")
-                        .font(.headline)
-                        .foregroundColor(.orange)
-                    Text("macOS protects system folders. To scan your whole drive accurately, you must grant Full Disk Access.")
-                        .multilineTextAlignment(.center)
-                        .font(.caption)
-                    Button("Open System Settings") {
-                        Permissions.openFDASettings()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding()
-                .background(Color.orange.opacity(0.1))
-                .cornerRadius(10)
-                .padding(.horizontal)
-            }
+            if !model.hasFDA { AccessNote().padding(.horizontal) }
             
             List {
                 ForEach(volumes, id: \.self) { url in
@@ -49,9 +25,11 @@ public struct StartView: View {
                         model.startScan(url: url)
                     }
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .padding(.top)
             
             HStack {
@@ -69,11 +47,12 @@ public struct StartView: View {
                 
                 Spacer()
             }
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(Palette.bar)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(Palette.background)
         .onAppear {
+            model.updateAccess()
             let keys: [URLResourceKey] = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]
             volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: .skipHiddenVolumes) ?? [URL(fileURLWithPath: "/")]
         }
@@ -84,9 +63,6 @@ public struct StartView: View {
                 return true
             }
             return false
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
         }
     }
 }
@@ -118,7 +94,7 @@ struct VolumeRow: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.gray.opacity(0.3))
-                            Capsule().fill(Color.orange)
+                            Capsule().fill(Palette.accent)
                                 .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(used) / CGFloat(info.capacity))))
                         }
                     }
@@ -126,7 +102,7 @@ struct VolumeRow: View {
                     
                     Text("\(String(format: "%.1f", usedGB)) GB used")
                         .font(.caption2)
-                        .foregroundColor(.red)
+                        .foregroundColor(.secondary)
                 }
             }
             
@@ -135,10 +111,7 @@ struct VolumeRow: View {
             Button("Scan") {
                 onScan()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.gray.opacity(0.2))
-            .foregroundColor(.primary)
-            .controlSize(.large)
+            .buttonStyle(SecondaryButtonStyle())
         }
         .padding()
         .background(Color(NSColor.controlBackgroundColor).opacity(0.5))

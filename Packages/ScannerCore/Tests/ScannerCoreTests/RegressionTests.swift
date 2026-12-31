@@ -180,7 +180,7 @@ private func scanStore(_ root: URL, options: ScanOptions = ScanOptions()) async 
 }
 
 @Suite struct CacheInspectorTests {
-    @Test func measuresAndClearsCaches() async throws {
+    @Test func measuresCaches() async throws {
         try await withTempFolder { root in
             try write(256, to: root.appendingPathComponent("com.example.closed/data.bin"))
             try write(256, to: root.appendingPathComponent("com.example.Open/data.bin"))
@@ -188,11 +188,6 @@ private func scanStore(_ root: URL, options: ScanOptions = ScanOptions()) async 
             
             let items = CacheInspector.items(in: root, minimumBytes: 200 * 1024)
             #expect(Set(items.map(\.name)) == ["com.example.closed", "com.example.Open"])
-            
-            let result = CacheInspector.clear(root, keepingBundleIDs: ["com.example.open"])
-            #expect(result.cleared.count == 2)
-            #expect(result.kept.map(\.lastPathComponent) == ["com.example.Open"])
-            #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("com.example.Open/data.bin").path))
         }
     }
 }

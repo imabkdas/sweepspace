@@ -34,7 +34,9 @@ import Foundation
         let testFile = tempRoot.appendingPathComponent("test.txt")
         try "hello".write(to: testFile, atomically: true, encoding: .utf8)
         
-        let results = FileActions.trash([testFile])
+        let (results, records) = FileActions.trashRecording([testFile])
+        // Leave nothing behind in the real Trash.
+        defer { _ = TrashActions.deleteForGood(records) }
         #expect(results.count == 1)
         
         if case .success(let url) = results[0] {

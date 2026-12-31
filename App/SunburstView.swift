@@ -130,11 +130,11 @@ public struct SunburstView: View {
                     Button("Reveal in Finder") {
                         onReveal(target)
                     }
-                    Button("Move to Collector Tray") {
+                    Button("Add to Collector") {
                         onCollect(target)
                     }
                     Divider()
-                    Button("Move to Trash") {
+                    Button("Move to Trash...") {
                         onTrash(target)
                     }
                     Button("Delete Immediately...") {

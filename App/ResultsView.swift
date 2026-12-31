@@ -10,13 +10,25 @@ public struct ResultsView: View {
     @State private var showVirtualAlert = false
     @State private var virtualAlertTitle = ""
     @State private var virtualAlertMessage = ""
-    @State private var showPurgeConfirm = false
     @State private var showDeleteConfirm = false
     @State private var deleteCandidate: UInt32 = 0
     
     public var body: some View {
+        VStack(spacing: 0) {
+            results
+            if !model.collectorNodes.isEmpty {
+                SelectionBar(
+                    title: "\(formatSize(model.collectorTotalSize)) in the Collector",
+                    detail: model.collectorNodes.sorted().map(model.name).joined(separator: ", "),
+                    onClear: { model.collectorNodes = [] }, onReview: { model.reviewCollected() }
+                )
+            }
+        }
+    }
+    
+    private var results: some View {
         HStack(spacing: 0) {
-            // Left: Chart and Collector
+            // Left: Chart
             VStack {
                 Spacer()
                 
@@ -36,7 +48,7 @@ public struct ResultsView: View {
                         onUp: { model.goUp() },
                         onReveal: { id in model.revealInFinder(nodeID: id) },
                         onCollect: { id in model.addToCollector(nodeID: id) },
-                        onTrash: { id in Task { await model.deleteNode(id, immediately: false) } },
+                        onTrash: { id in model.review([id]) },
                         onDelete: { id in confirmDelete(id) },
                         isActionable: { id in model.isActionable(id) }
                     )
@@ -49,8 +61,6 @@ public struct ResultsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 
                 Spacer()
-                
-                CollectorView(model: model)
             }
             .frame(maxWidth: .infinity)
             
@@ -69,6 +79,16 @@ public struct ResultsView: View {
                     .background(Color.gray.opacity(0.2))
                     .cornerRadius(6)
                     .help("Go up one folder")
+                    
+                    Button(action: { model.currentState = .start }) {
+                        Image(systemName: "externaldrive")
+                            .fontWeight(.bold)
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(6)
+                    .background(Color.gray.opacity(0.2))
+                    .cornerRadius(6)
+                    .help("Choose another disk or folder")
                     
                     Button(action: {
                         if let root = model.rootURL {
@@ -102,7 +122,7 @@ public struct ResultsView: View {
                     .padding(6)
                     .background(Color.gray.opacity(0.15))
                     .cornerRadius(8)
-                    .frame(width: 180)
+                    .frame(width: 160)
                 }
                 .padding(.horizontal)
                 .padding(.top, 16)
@@ -140,12 +160,8 @@ public struct ResultsView: View {
                             if model.isLoadingPurgeable {
                                 ProgressView().controlSize(.small)
                             }
-                            Button("⚡️ Purge Caches...") {
-                                showPurgeConfirm = true
-                            }
-                            .disabled(model.isDeleting)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            Button("Smart Cleanup") { model.screen = .smartCleanup }
+                                .controlSize(.small)
                         }
                         .padding(.horizontal)
                         .padding(.bottom, 12)
@@ -202,8 +218,8 @@ public struct ResultsView: View {
                     }
                 }
             }
-            .frame(width: 300)
-            .background(Color.black.opacity(0.1))
+            .frame(width: 340)
+            .background(Palette.card)
         }
         .onChange(of: searchText) { _, newValue in
             performSearch(query: newValue)
@@ -211,18 +227,10 @@ public struct ResultsView: View {
         .onChange(of: model.treeStore.map(ObjectIdentifier.init)) {
             performSearch(query: searchText)
         }
-        .alert("Clear all caches?", isPresented: $showPurgeConfirm) {
-            Button("Clear Caches", role: .destructive) {
-                Task { await model.purgeAllCaches() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This permanently deletes everything in your Library/Caches folder, except the caches of apps that are open.")
-        }
         .alert("Delete \"\(model.name(for: deleteCandidate))\" immediately?", isPresented: $showDeleteConfirm) {
             Button("Delete Immediately", role: .destructive) {
                 let id = deleteCandidate
-                Task { await model.deleteNode(id, immediately: true) }
+                Task { await model.deleteImmediately(id) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -268,6 +276,19 @@ public struct ResultsView: View {
             Text(formatSize(child.allocatedBytes))
                 .foregroundColor(.secondary)
                 .monospacedDigit()
+            let isCollected = model.collectorNodes.contains(child.id)
+            Button {
+                if isCollected { model.removeFromCollector(nodeID: child.id) } else { model.addToCollector(nodeID: child.id) }
+            } label: {
+                Image(systemName: isCollected ? "checkmark" : "plus")
+                    .foregroundStyle(isCollected ? Palette.accent : Palette.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(model.isActionable(child.id) ? 1 : 0)
+            .disabled(!model.isActionable(child.id))
+            .accessibilityLabel("\(isCollected ? "Remove" : "Collect") \(String(decoding: child.nameBytes, as: UTF8.self))")
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
@@ -304,20 +325,16 @@ public struct ResultsView: View {
             }
         }
         .contextMenu {
-            if child.id == AppModel.purgeableNodeID {
-                Button("⚡️ Purge All Caches...") {
-                    showPurgeConfirm = true
-                }
-            } else if model.isActionable(child.id) {
+            if model.isActionable(child.id) {
                 Button("Reveal in Finder") {
                     model.revealInFinder(nodeID: child.id)
                 }
-                Button("Move to Collector Tray") {
+                Button("Add to Collector") {
                     model.addToCollector(nodeID: child.id)
                 }
                 Divider()
-                Button("Move to Trash") {
-                    Task { await model.deleteNode(child.id, immediately: false) }
+                Button("Move to Trash...") {
+                    model.review([child.id])
                 }
                 Button("Delete Immediately...") {
                     confirmDelete(child.id)
@@ -359,13 +376,6 @@ public struct ResultsView: View {
                 }
             }
         }
-    }
-    
-    func formatSize(_ bytes: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useAll]
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: Int64(bytes))
     }
     
     func colorForNode(_ node: Node) -> Color {
