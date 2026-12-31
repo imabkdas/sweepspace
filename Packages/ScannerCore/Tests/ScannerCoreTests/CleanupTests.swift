@@ -213,6 +213,46 @@ func makeFile(_ root: URL, _ path: String, _ text: String = "x", daysAgo: Double
         }
     }
     
+    /// F11.7: progress, and a stop that leaves the rest in the Trash and is never put back.
+    @Test func deletionReportsProgressAndCanStop() async throws {
+        try await withTestFolder { root in
+            for name in ["a", "b", "c"] { try makeFile(root, ".Trash/folder/\(name)", "text") }
+            var item = TrashedItem(original: root.appendingPathComponent("home/folder"), trashed: root.appendingPathComponent(".Trash/folder"))
+            var steps = 0
+            let stopped = TrashActions.deleteForGood(item, isStopped: { steps >= 1 }, freed: { _ in steps += 1 })
+            #expect(stopped == DeletionResult(isDeleted: false, isPartial: true, failure: nil))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: item.trashed.path).count == 2)
+            item.isPartial = true
+            guard case .failure = TrashActions.putBack([item])[0] else {
+                Issue.record("Expected a failure")
+                return
+            }
+            var reports = 0
+            let finished = TrashActions.deleteForGood(item, freed: { _ in reports += 1 })
+            #expect(finished.isDeleted)
+            #expect(reports == 3)
+            #expect(TrashActions.isGone(item.trashed))
+        }
+    }
+    
+    @Test func deletionRemovesLinksButNotTheirTargets() async throws {
+        try await withTestFolder { root in
+            let kept = try makeFile(root, "home/keep/a.txt")
+            try makeFile(root, ".Trash/folder/b")
+            try FileManager.default.createSymbolicLink(
+                at: root.appendingPathComponent(".Trash/folder/link"), withDestinationURL: kept.deletingLastPathComponent()
+            )
+            let item = TrashedItem(original: root.appendingPathComponent("home/folder"), trashed: root.appendingPathComponent(".Trash/folder"))
+            #expect(TrashActions.deleteForGood(item).isDeleted)
+            #expect(TrashActions.exists(kept))
+        }
+    }
+    
+    @Test func readsRecordsSavedWithoutThePartialMark() throws {
+        let data = Data(#"{"original":"file:///a","trashed":"file:///b"}"#.utf8)
+        #expect(try JSONDecoder().decode(TrashedItem.self, from: data).isPartial == nil)
+    }
+    
     @Test func exclusionsCoverContentsAndParents() {
         #expect(ExclusionList.touches("/a/b/c", ["/a/b"]))
         #expect(ExclusionList.touches("/a", ["/a/b"]))

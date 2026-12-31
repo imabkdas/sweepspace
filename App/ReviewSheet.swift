@@ -19,11 +19,76 @@ struct ReviewSheet: View {
                 .padding(60)
             case .done(let record, let deletedBytes, let problems):
                 done(record, deletedBytes, problems)
+            case .deleting: deleting
+            case .deleted(let bytes): deleted(bytes)
             }
         }
         .frame(width: 580)
         .background(Palette.bar)
-        .interactiveDismissDisabled(model.stage == .working)
+        .overlay(alignment: .topTrailing) {
+            if !isBusy { closeButton }
+        }
+        .interactiveDismissDisabled(isBusy)
+    }
+    
+    private var isBusy: Bool { model.stage == .working || model.stage == .deleting }
+    
+    private var closeButton: some View {
+        Button { model.isReviewing = false } label: {
+            Image(systemName: "xmark")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Palette.secondary)
+                .frame(width: 28, height: 28)
+                .background(Palette.track, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel("Close")
+        .help("Close")
+        .padding(12)
+    }
+    
+    private var deleting: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle().stroke(Palette.track, lineWidth: 10)
+                Circle()
+                    .trim(from: 0, to: max(0.02, model.deletionFraction))
+                    .stroke(
+                        LinearGradient(colors: [Palette.neonCyan, Palette.neonViolet], startPoint: .bottomLeading, endPoint: .topTrailing),
+                        style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.15), value: model.deletionFraction)
+                Text("\(Int((model.deletionFraction * 100).rounded()))%")
+                    .font(.title.weight(.semibold)).monospacedDigit()
+            }
+            .frame(width: 120, height: 120)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Deleting")
+            .accessibilityValue("\(Int((model.deletionFraction * 100).rounded())) percent")
+            Text(model.isStoppingDeletion ? "Stopping…" : "Deleting files…").font(.title2.weight(.semibold))
+            Text("Cancel stops the deletion. Files that are already deleted cannot be brought back.")
+                .font(.callout).foregroundStyle(Palette.secondary).multilineTextAlignment(.center)
+            Button("Cancel") { model.stopDeleting() }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(model.isStoppingDeletion)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(36)
+    }
+    
+    private func deleted(_ bytes: UInt64) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(Palette.safe).accessibilityHidden(true)
+            Text("\(formatSize(bytes)) deleted").font(.title2.weight(.semibold))
+            Button("Done") { model.isReviewing = false }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(36)
     }
     
     private var trashBytes: UInt64 { model.trashItems.reduce(0) { $0 + $1.bytes } }
@@ -38,6 +103,7 @@ struct ReviewSheet: View {
             }
         }
         .padding(24)
+        .padding(.trailing, 28)
         
         ScrollView {
             VStack(spacing: 0) {
@@ -138,6 +204,7 @@ struct ReviewSheet: View {
         }
         .foregroundStyle(.primary)
         .padding(26)
+        .padding(.top, 8)
     }
 }
 

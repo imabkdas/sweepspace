@@ -27,6 +27,7 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F11.4 Folders on the "Never clean these" list are never offered, and are refused at the moment of removal too.
 - F11.5 Files of an open app are skipped, and the review step says so.
 - F11.6 The app never says that space is free while files are still in the Trash.
+- F11.7 Deleting for good shows its progress and can be cancelled. Files already deleted stay deleted. An item that was only partly deleted stays in the Trash and is not offered for Put Back.
 
 ### F12. Smart Cleanup
 
