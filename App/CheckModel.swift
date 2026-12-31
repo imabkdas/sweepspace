@@ -80,7 +80,7 @@ final class CheckModel {
             guard schedule != oldValue else { return }
             UserDefaults.standard.set(schedule.rawValue, forKey: "checkHours")
             if schedule != .off && oldValue == .off {
-                // Without the menu bar item, SpaceSweep quits when its window closes.
+                // Shows that SpaceSweep still runs after its window is closed.
                 UserDefaults.standard.set(true, forKey: "showsMenuBar")
                 Task {
                     canNotify = await Notifier.requestPermission()

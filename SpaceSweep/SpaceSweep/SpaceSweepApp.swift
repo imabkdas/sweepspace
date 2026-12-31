@@ -7,10 +7,10 @@
 
 import SwiftUI
 
-/// Keeps the app running without a window while its menu bar item is on.
+/// Keeps the app running after its window is closed. A click on its Dock icon opens the window again.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !UserDefaults.standard.bool(forKey: "showsMenuBar")
+        false
     }
 }
 

@@ -29,7 +29,7 @@ struct SettingsView: View {
                 }
             }
             section("Menu bar") {
-                toggle("Show readings in the menu bar", "SpaceSweep keeps running after you close its window", $showsMenuBar)
+                toggle("Show readings in the menu bar", "Free storage, memory and processor at a glance", $showsMenuBar)
             }
             section("Scanning") {
                 toggle("Look inside packages", "Such as apps and photo libraries. Uses more memory.", $lookInsidePackages)

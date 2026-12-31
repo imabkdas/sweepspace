@@ -72,11 +72,12 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F17.3 Battery temperature is not shown, because macOS 27 no longer reports it.
 - F17.4 The menu bar panel is off by default.
 
+- F17.6 Closing the window does not quit the app. A click on the Dock icon or on "Open SpaceSweep" in the menu bar panel opens it again.
 - F17.5 The gauges move only while the window is in front. Core Animation moves them, so that the app itself does not draw every frame. On battery they move for 10 seconds, and then only when a reading changes. They stand still if the user prefers less motion in macOS.
 
 ### F18. Scheduled checks
 
-- F18.1 Off by default. The user picks every hour, 6 hours, day or week. Checks run only while SpaceSweep is open, so turning them on also turns on the menu bar item. A check that was missed runs within minutes after the Mac wakes.
+- F18.1 Off by default. The user picks every hour, 6 hours, day or week. Checks run until the user quits SpaceSweep, also with its window closed. Turning them on also turns on the menu bar item, as a sign that the app is running. A check that was missed runs within minutes after the Mac wakes.
 - F18.2 A notification is sent only for a major change, and once for each change: memory pressure turns critical, 4 GB more swap (or a quarter of the memory if that is more), an app at least 1 GB and half above its usual memory, or free storage down by the amount that the user set. Slow drops add up.
 - F18.3 The first check only notes how things are. An app needs three earlier checks before it can be reported.
 - F18.4 The last 200 checks stay on this Mac.
