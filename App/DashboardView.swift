@@ -25,9 +25,11 @@ struct DashboardView: View {
         }
         .onAppear {
             app.updateAccess()
-            cleanup.inspectIfNeeded()
+            cleanup.inspectOnLaunch()
         }
     }
+    
+    private var notChecked: String { cleanup.isInspecting ? "Checking…" : "Not checked yet" }
     
     private var lastScan: String {
         guard let date = history.history.snapshots.last?.date else { return "Not scanned yet" }
@@ -73,7 +75,7 @@ struct DashboardView: View {
     }
     
     private var safeCard: some View {
-        DashboardCard(title: "Safe to clean now", value: cleanup.hasInspected ? formatSize(cleanup.bytes(of: .safe)) : "Checking…", tint: Palette.safe) {
+        DashboardCard(title: "Safe to clean now", value: cleanup.hasInspected ? formatSize(cleanup.bytes(of: .safe)) : notChecked, tint: Palette.safe) {
             Text("Build files and app caches that your Mac makes again by itself.")
                 .foregroundStyle(Palette.secondary)
             let rest = cleanup.bytes(of: .download) + cleanup.bytes(of: .decision)
@@ -109,7 +111,7 @@ struct DashboardView: View {
             .map { (name: $0.key, bytes: $0.value.reduce(0) { $0 + $1.bytes }) }
             .sorted { $0.bytes > $1.bytes }
         return DashboardCard(
-            title: "Developer files", value: cleanup.hasInspected ? formatSize(developer.reduce(0) { $0 + $1.bytes }) : "Checking…"
+            title: "Developer files", value: cleanup.hasInspected ? formatSize(developer.reduce(0) { $0 + $1.bytes }) : notChecked
         ) {
             Text("That can be cleaned").foregroundStyle(Palette.secondary)
             ForEach(toolkits.prefix(3), id: \.name) { DashboardLine(name: $0.name, value: formatSize($0.bytes)) }

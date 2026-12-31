@@ -34,12 +34,13 @@ final class MonitorModel {
         ticks = SystemMonitor.processor()
         coreTicks = SystemMonitor.cores()
         while !Task.isCancelled {
+            let isInFront = NSApp.isActive
             let now = SystemMonitor.memory()
             if pressure == nil || now?.pressure == memory?.pressure { pressure = now?.pressure }
             memory = now
             power = SystemMonitor.power()
             if includingApps { await readApps() }
-            try? await Task.sleep(for: .seconds(load == nil ? 1 : 3))
+            try? await Task.sleep(for: .seconds(load == nil ? 1 : (isInFront || !includingApps ? 3 : 60)))
             readProcessor()
         }
     }
@@ -77,9 +78,10 @@ final class MonitorModel {
 struct MonitorView: View {
     @State private var model = MonitorModel()
     @State private var hasJustOpened = true
+    @Environment(\.controlActiveState) private var activeState
     
     var body: some View {
-        Page(title: "Memory and Battery", subtitle: "Live while this screen is open") {
+        Page(title: "Memory and Battery", subtitle: "Live while this window is in front") {
             HStack(alignment: .top, spacing: 18) {
                 stat("Memory", model.memory.map { "\(memorySize($0.used)) of \(memorySize($0.total))" } ?? "…",
                      model.memory.map { "\(pressure(model.pressure ?? $0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "") {
@@ -133,7 +135,8 @@ struct MonitorView: View {
             try? await Task.sleep(for: .seconds(10))
             hasJustOpened = false
         }
-        .task { await model.run(includingApps: true) }
+        // Starts again when the window comes to the front, so that the figures are never old then.
+        .task(id: activeState == .inactive) { await model.run(includingApps: true) }
     }
     
     private func stat<Gauge: View>(_ title: String, _ value: String, _ note: String, @ViewBuilder gauge: () -> Gauge) -> some View {

@@ -79,13 +79,19 @@ final class CleanupModel {
         if !hasInspected && !isInspecting { inspect() }
     }
     
-    func inspect() {
+    /// Looks when the app opens. Not on battery, and gently, because nobody asked for it (F12.5).
+    func inspectOnLaunch() {
+        if !hasInspected && !isInspecting && !SystemMonitor.isOnBattery() { inspect(priority: .utility) }
+    }
+    
+    func inspect(priority: TaskPriority = .userInitiated) {
         inspection?.cancel()
         isInspecting = true
         let excluded = excluded
         let open = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        inspection = Task {
-            let work = Task.detached(priority: .userInitiated) {
+        // The outer task has the same priority, because waiting for a task raises its priority.
+        inspection = Task(priority: priority) {
+            let work = Task.detached(priority: priority) {
                 let simulators = SimulatorService.list()
                 return await CleanupInspector(excluded: excluded, openApps: open).inspect(simulators: simulators)
             }

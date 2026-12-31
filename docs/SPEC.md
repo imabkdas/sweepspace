@@ -34,6 +34,7 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 - F12.2 Only safe items are ticked for the user.
 - F12.3 All rules run on the Mac. No network calls.
 - F12.4 Nothing clears all caches at once without review. Only caches that are known to hold nothing else count as safe. Caches of other apps are "Your decision", because some hold data such as an editor's local history. Apple's caches and those of open apps are left out.
+- F12.5 When the app opens, it looks for things to clean at low priority, and not at all on battery. Opening Smart Cleanup or Developer always looks.
 
 ### F13. Developer files
 
@@ -66,7 +67,7 @@ Approved by Anand on 2026-12-31, from the redesign mockup.
 
 ### F17. Memory, processor and battery
 
-- F17.1 Readings are taken only while something shows them, or once for a scheduled check (F18).
+- F17.1 Readings are taken only while something shows them, or once for a scheduled check (F18). While another app is in front, the screen reads only once a minute.
 - F17.2 No "RAM booster". The user can ask an app to quit; the app is never forced.
 - F17.3 Battery temperature is not shown, because macOS 27 no longer reports it.
 - F17.4 The menu bar panel is off by default.
