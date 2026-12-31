@@ -36,6 +36,15 @@ enum Palette {
     static let system = dynamic(dark: 0x8B93A3, light: 0x7C8494)
     static let purgeable = dynamic(dark: 0x4D5460, light: 0xB4BAC5)
     
+    // Bright colors for the gauges. Too light for text.
+    static let neonCyan = dynamic(dark: 0x22D3EE, light: 0x06B6D4)
+    static let neonViolet = dynamic(dark: 0xA47BFF, light: 0x7C4DFF)
+    static let neonPink = dynamic(dark: 0xFF4D9D, light: 0xF72585)
+    static let neonAmber = dynamic(dark: 0xFFB52E, light: 0xFF9F0A)
+    // Darker in dark mode, so that white text on it stays readable.
+    static let neonGreen = dynamic(dark: 0x00B56E, light: 0x12D67E)
+    static let neonRed = dynamic(dark: 0xFF4B5C, light: 0xFF3347)
+    
     private static func dynamic(dark: UInt32, light: UInt32) -> Color {
         func color(_ hex: UInt32) -> NSColor {
             NSColor(

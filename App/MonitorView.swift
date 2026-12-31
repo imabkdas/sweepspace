@@ -85,7 +85,7 @@ struct MonitorView: View {
             HStack(alignment: .top, spacing: 18) {
                 stat("Memory", model.memory.map { "\(memorySize($0.used)) of \(memorySize($0.total))" } ?? "…",
                      model.memory.map { "\(pressure(model.pressure ?? $0.pressure)) \(memorySize($0.compressed)) compressed, \(memorySize($0.swapUsed)) swapped to disk." } ?? "") {
-                    MemoryGauge(used: model.memory.map { Double($0.used) / Double(max(1, $0.total)) } ?? 0, color: pressureColor)
+                    MemoryGauge(used: model.memory.map { Double($0.used) / Double(max(1, $0.total)) } ?? 0, colors: pressureColors)
                 }
                 stat("Processor", model.load.map { "\(Int(($0 * 100).rounded()))%" } ?? "…",
                      "Average of \(ProcessInfo.processInfo.activeProcessorCount) cores") {
@@ -112,7 +112,7 @@ struct MonitorView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(app.name)
                             // Compared with the app that uses the most.
-                            Capsule().fill(Palette.accent.opacity(0.75)).frame(maxWidth: .infinity).frame(height: 3)
+                            Capsule().fill(LinearGradient(colors: [Palette.neonCyan, Palette.neonViolet], startPoint: .leading, endPoint: .trailing)).frame(maxWidth: .infinity).frame(height: 3)
                                 .scaleEffect(x: max(0.01, Double(app.bytes) / Double(max(1, model.apps.first?.bytes ?? 1))), anchor: .leading)
                                 .accessibilityHidden(true)
                         }
@@ -151,11 +151,11 @@ struct MonitorView: View {
         .card()
     }
     
-    private var pressureColor: Color {
+    private var pressureColors: [Color] {
         switch model.pressure {
-        case .critical: Palette.decision
-        case .warning: Palette.download
-        default: Palette.accent
+        case .critical: [Palette.neonRed, Palette.neonPink]
+        case .warning: [Palette.neonAmber, Palette.neonPink]
+        default: [Palette.neonCyan, Palette.neonViolet]
         }
     }
     

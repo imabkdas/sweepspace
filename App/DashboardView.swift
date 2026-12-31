@@ -75,14 +75,14 @@ struct DashboardView: View {
     }
     
     private var safeCard: some View {
-        DashboardCard(title: "Safe to clean now", value: cleanup.hasInspected ? formatSize(cleanup.bytes(of: .safe)) : notChecked, tint: Palette.safe) {
+        DashboardCard(title: "Safe to clean now", value: cleanup.hasInspected ? formatSize(cleanup.bytes(of: .safe)) : notChecked) {
             Text("Build files and app caches that your Mac makes again by itself.")
                 .foregroundStyle(Palette.secondary)
             let rest = cleanup.bytes(of: .download) + cleanup.bytes(of: .decision)
             if rest > 0 { Text("Another \(formatSize(rest)) needs your review.").foregroundStyle(Palette.secondary) }
         } button: {
             Button { app.screen = .smartCleanup } label: { Text("Review cleanup").frame(maxWidth: .infinity) }
-                .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(SecondaryButtonStyle())
         }
     }
     
@@ -141,14 +141,13 @@ private struct DashboardLine: View {
 struct DashboardCard<Content: View, Action: View>: View {
     let title: String
     let value: String
-    var tint: Color = .primary
     @ViewBuilder var content: Content
     @ViewBuilder var button: Action
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.headline)
-            Text(value).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(tint)
+            Text(value).font(.system(size: 30, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.6)
             content
             Spacer(minLength: 6)

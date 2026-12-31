@@ -43,13 +43,14 @@ private struct GaugeLabel: View {
 /// A ring that fills with the memory in use, with a light that runs along it.
 struct MemoryGauge: View {
     let used: Double
-    let color: Color
+    /// From the top of the ring to the bottom.
+    let colors: [Color]
     
     var body: some View {
         Moving { motion in
             GaugeLayers<MemoryGaugeView>(motion: motion) {
                 $0.used = used
-                $0.color = color
+                $0.colors = colors
             }
             .overlay { GaugeLabel(share: used) }
         }
@@ -203,22 +204,28 @@ private func cg(_ color: Color, _ opacity: CGFloat = 1) -> CGColor {
 
 final class MemoryGaugeView: GaugeView {
     var used = 0.0
-    var color = Palette.accent
+    var colors = [Palette.neonCyan, Palette.neonViolet]
     private let scale = CAShapeLayer(), marks = CAShapeLayer(), track = CAShapeLayer(), ring = CAShapeLayer()
+    private let shine = CAGradientLayer(), shineMask = CAShapeLayer()
     private let light = CALayer(), beam = CALayer(), beamMask = CAShapeLayer()
     
     override func build() {
-        for shape in [scale, marks, track, ring, beamMask] { shape.fillColor = nil }
-        for shape in [track, ring, beamMask] {
+        for shape in [scale, marks, track, ring, shineMask, beamMask] { shape.fillColor = nil }
+        for shape in [track, ring, shineMask, beamMask] {
             shape.lineWidth = 9
             shape.lineCap = .round
         }
         scale.lineWidth = 3
         marks.lineWidth = 6
         ring.shadowRadius = 5
-        ring.shadowOpacity = 0.6
+        ring.shadowOpacity = 0.7
         ring.shadowOffset = .zero
         beamMask.strokeColor = .black
+        // The ring below gives the glow, and this one the colors.
+        shineMask.strokeColor = .black
+        shine.mask = shineMask
+        shine.startPoint = CGPoint(x: 0.2, y: 1)
+        shine.endPoint = CGPoint(x: 0.8, y: 0)
         light.mask = beamMask
         light.addSublayer(beam)
         for step in 0..<10 {
@@ -229,7 +236,7 @@ final class MemoryGaugeView: GaugeView {
             part.strokeColor = CGColor(gray: 1, alpha: 0.75 * (1 - Double(step) / 10))
             beam.addSublayer(part)
         }
-        for item in [scale, marks, track, ring, light] { layer?.addSublayer(item) }
+        for item in [scale, marks, track, ring, shine, light] { layer?.addSublayer(item) }
     }
     
     override func arrange() {
@@ -237,12 +244,12 @@ final class MemoryGaugeView: GaugeView {
         let square = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
         let center = CGPoint(x: side / 2, y: side / 2)
         let radius = side / 2 - 16
-        for item in [scale, marks, track, ring, light, beam, beamMask] { item.bounds = CGRect(origin: .zero, size: square.size) }
-        for item in [scale, marks, track, ring, light] { item.position = CGPoint(x: square.midX, y: square.midY) }
-        for item in [beam, beamMask] { item.position = center }
+        for item in [scale, marks, track, ring, shine, shineMask, light, beam, beamMask] { item.bounds = CGRect(origin: .zero, size: square.size) }
+        for item in [scale, marks, track, ring, shine, light] { item.position = CGPoint(x: square.midX, y: square.midY) }
+        for item in [beam, beamMask, shineMask] { item.position = center }
         
         let circle = Self.arc(center, radius, 0, 1)
-        for item in [track, ring, beamMask] { item.path = circle }
+        for item in [track, ring, shineMask, beamMask] { item.path = circle }
         for (item, count) in [(scale, 60), (marks, 12)] {
             let path = CGMutablePath()
             for index in 0..<count {
@@ -259,12 +266,13 @@ final class MemoryGaugeView: GaugeView {
     }
     
     override func showFigures() {
-        ring.strokeEnd = max(0.001, used)
-        beamMask.strokeEnd = max(0.001, used)
-        ring.strokeColor = cg(color)
-        ring.shadowColor = cg(color)
-        scale.strokeColor = cg(color, 0.3)
-        marks.strokeColor = cg(color, 0.7)
+        for item in [ring, shineMask, beamMask] { item.strokeEnd = max(0.001, used) }
+        guard let first = colors.first, let last = colors.last else { return }
+        shine.colors = [cg(first), cg(last)]
+        ring.strokeColor = cg(last)
+        ring.shadowColor = cg(last)
+        scale.strokeColor = cg(first, 0.45)
+        marks.strokeColor = cg(last, 0.9)
     }
     
     override func addMotion() {
@@ -341,11 +349,11 @@ final class ProcessorGaugeView: GaugeView {
         gaps.path = lines
         gaps.fillColor = cg(Palette.card)
         
-        lights.colors = [Palette.accent, Palette.accent, Palette.download, Palette.download, Palette.decision, Palette.decision].map { cg($0) }
+        lights.colors = [Palette.neonCyan, Palette.neonCyan, Palette.neonViolet, Palette.neonViolet, Palette.neonPink, Palette.neonPink].map { cg($0) }
         // Colors change between two lights, never inside one.
         let warm = NSNumber(value: 8 / Double(Self.rows)), hot = NSNumber(value: 12 / Double(Self.rows))
         lights.locations = [0, warm, warm, hot, hot, 1]
-        sweep.colors = [cg(Palette.accent, 0), cg(Palette.accent, 0.3), cg(Palette.accent, 0)]
+        sweep.colors = [cg(Palette.neonCyan, 0), cg(Palette.neonCyan, 0.35), cg(Palette.neonCyan, 0)]
         sweep.bounds = CGRect(x: 0, y: 0, width: area.width, height: area.height * 0.35)
         sweep.position = CGPoint(x: area.width / 2, y: -area.height * 0.2)
     }
@@ -429,10 +437,10 @@ final class BatteryGaugeView: GaugeView {
         let edge = charge > 0.985 ? tank.bounds.width + 8 : tank.bounds.width * charge
         back.position.x = edge + 4
         front.position.x = edge
-        let color = charge <= 0.2 && !isCharging ? Palette.decision : Palette.safe
-        // Light enough for the text on top to stay readable.
-        back.fillColor = cg(color, 0.25)
-        front.fillColor = cg(color, 0.35)
+        let isLow = charge <= 0.2 && !isCharging
+        let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        back.fillColor = cg(isLow ? Palette.neonPink : Palette.neonCyan, isDark ? 0.55 : 0.6)
+        front.fillColor = cg(isLow ? Palette.neonRed : Palette.neonGreen, 0.8)
     }
     
     override func addMotion() {

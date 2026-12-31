@@ -39,7 +39,7 @@ struct ChecksView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                toggle("Keep running in the menu bar", "Checks run only while SpaceSweep is open. With this on, you can close the window.", $showsMenuBar)
+                toggle("Show SpaceSweep in the menu bar", "Checks go on after you close the window, until you quit SpaceSweep", $showsMenuBar)
                 toggle("Open when I log in", model.loginProblem ?? "So that checks go on after a restart",
                        Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
             }
