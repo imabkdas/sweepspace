@@ -32,6 +32,8 @@ final class CleanupModel {
         case review
         case working
         case done(CleanupRecord?, deletedBytes: UInt64, problems: [String])
+        case deleting
+        case deleted(bytes: UInt64)
     }
     
     // What was found
@@ -47,6 +49,12 @@ final class CleanupModel {
     private(set) var stage = Stage.review
     var isReviewing = false
     var allowsPermanent = false
+    
+    // Deleting for good
+    private(set) var deletionFraction = 0.0
+    private(set) var isStoppingDeletion = false
+    private var deletion: Task<DeletionResult, Never>?
+    private var isDeleting: Bool { stage == .deleting }
     
     /// Cleanups whose files are still in the Trash, newest first.
     private(set) var records: [CleanupRecord] = []
@@ -145,7 +153,7 @@ final class CleanupModel {
     }
     
     func review(_ items: [ReviewItem]) {
-        guard !items.isEmpty, stage != .working else { return }
+        guard !items.isEmpty, stage != .working, !isDeleting else { return }
         self.items = items
         stage = .review
         allowsPermanent = false
@@ -259,18 +267,115 @@ final class CleanupModel {
     // MARK: After a cleanup
     
     func putBack(_ record: CleanupRecord) async {
+        guard !isDeleting else { return }
         let results = await Task.detached { TrashActions.putBack(record.items) }.value
-        await finish(record, results, verb: "put back")
+        await finish(record, results)
         if hasInspected { inspect() }
         onRestored()
     }
     
+    /// Deletes a cleanup from the Trash, showing progress in the review sheet. Can be stopped (F11.7).
     func deleteForGood(_ record: CleanupRecord) async {
-        let results = await Task.detached { TrashActions.deleteForGood(record.items) }.value
-        await finish(record, results, verb: "deleted")
+        guard !isDeleting, stage != .working, let started = records.first(where: { $0.id == record.id }) else { return }
+        // Looked up again after every wait, because a Put Back of another cleanup can finish meanwhile.
+        var index: Int? { records.firstIndex { $0.id == started.id } }
+        stage = .deleting
+        isReviewing = true
+        isStoppingDeletion = false
+        deletionFraction = 0
+        
+        let total = max(1, record.bytes)
+        var freed: UInt64 = 0
+        var left: [TrashedItem] = []
+        var failures: [String] = []
+        for (number, item) in started.items.enumerated() {
+            guard !isStoppingDeletion else {
+                left.append(item)
+                continue
+            }
+            // Saved as partly deleted first, so that a quit halfway never leads to half a folder being put back.
+            var marked = item
+            marked.isPartial = true
+            if let index { records[index].items[number] = marked }
+            saveRecords()
+            
+            let (updates, continuation) = AsyncStream.makeStream(of: UInt64.self, bufferingPolicy: .bufferingNewest(1))
+            let task = Task.detached(priority: .userInitiated) {
+                var bytes: UInt64 = 0
+                var reported = Date.distantPast
+                let result = TrashActions.deleteForGood(item, freed: { size in
+                    bytes += size
+                    // A few times a second is enough for the ring.
+                    if Date().timeIntervalSince(reported) > 0.1 {
+                        reported = Date()
+                        continuation.yield(bytes)
+                    }
+                })
+                continuation.yield(bytes)
+                continuation.finish()
+                return result
+            }
+            deletion = task
+            var itemBytes: UInt64 = 0
+            for await bytes in updates {
+                itemBytes = bytes
+                deletionFraction = min(1, Double(freed + bytes) / Double(total))
+            }
+            let result = await task.value
+            deletion = nil
+            freed += itemBytes
+            
+            marked.isPartial = result.isPartial || item.isPartial == true ? true : nil
+            if let index { records[index].items[number] = marked }
+            if !result.isDeleted {
+                if let reason = result.failure { failures.append("\(item.original.lastPathComponent): \(reason)") }
+                if !TrashActions.isGone(item.trashed) { left.append(marked) }
+            }
+        }
+        
+        let remaining = left
+        let bytes = await Task.detached { remaining.reduce(0) { $0 + DiskUsage.allocatedSize(of: $1.trashed) } }.value
+        if let index {
+            if remaining.isEmpty {
+                records.remove(at: index)
+            } else {
+                records[index].items = remaining
+                records[index].bytes = bytes
+            }
+        }
+        saveRecords()
+        
+        if remaining.isEmpty && failures.isEmpty {
+            stage = .deleted(bytes: record.bytes)
+        } else {
+            isReviewing = false
+            stage = .review
+            message = deletionSummary(left: remaining, failure: failures.first, wasStopped: isStoppingDeletion)
+        }
+        onRestored()
     }
     
-    private func finish(_ record: CleanupRecord, _ results: [ItemResult], verb: String) async {
+    /// Stops after the current file. What is already deleted stays deleted.
+    func stopDeleting() {
+        isStoppingDeletion = true
+        deletion?.cancel()
+    }
+    
+    private func deletionSummary(left: [TrashedItem], failure: String?, wasStopped: Bool) -> String {
+        var text = [wasStopped ? "Deleting was stopped." : "Not everything could be deleted."]
+        if let failure { text.append(failure) }
+        if !left.isEmpty { text.append("Still in the Trash: \(names(left)).") }
+        let partial = left.filter { $0.isPartial == true }
+        if !partial.isEmpty { text.append("Only part of \(names(partial)) is left, so it cannot be put back.") }
+        return text.joined(separator: "\n\n")
+    }
+    
+    private func names(_ items: [TrashedItem]) -> String {
+        let shown = items.prefix(3).map(\.original.lastPathComponent) + (items.count > 3 ? ["\(items.count - 3) more"] : [])
+        return shown.formatted(.list(type: .and))
+    }
+    
+    private func finish(_ record: CleanupRecord, _ results: [ItemResult]) async {
         var left: [TrashedItem] = []
         var reason: String?
         for (item, result) in zip(record.items, results) {
@@ -290,13 +395,11 @@ final class CleanupModel {
             }
         }
         saveRecords()
-        isReviewing = false
+        if !isDeleting { isReviewing = false }
         if let reason {
-            let shown = left.prefix(3).map(\.original.lastPathComponent) + (left.count > 3 ? ["\(left.count - 3) more"] : [])
-            let names = shown.formatted(.list(type: .and))
             let failed = results.count { if case .failure = $0 { true } else { false } }
-            message = "\(failed) of \(results.count) items could not be \(verb).\n\n\(reason)"
-                + (left.isEmpty ? "" : "\n\nStill in the Trash: \(names).")
+            message = "\(failed) of \(results.count) items could not be put back.\n\n\(reason)"
+                + (left.isEmpty ? "" : "\n\nStill in the Trash: \(names(left)).")
         }
     }
     

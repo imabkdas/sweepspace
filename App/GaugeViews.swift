@@ -1,9 +1,17 @@
 import AppKit
 import SwiftUI
 
+// Written out instead of `@Entry`, which needs Xcode. The Command Line Tools can then build the app too.
+private struct GaugesKeepMovingKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
     /// Whether the gauges keep moving between two readings. Off to save power.
-    @Entry var gaugesKeepMoving = true
+    var gaugesKeepMoving: Bool {
+        get { self[GaugesKeepMovingKey.self] }
+        set { self[GaugesKeepMovingKey.self] = newValue }
+    }
 }
 
 /// How much a gauge may move now.
