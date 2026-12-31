@@ -438,10 +438,9 @@ final class BatteryGaugeView: GaugeView {
         back.position.x = edge + 4
         front.position.x = edge
         let isLow = charge <= 0.2 && !isCharging
-        // White text needs a darker liquid than black text.
         let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        back.fillColor = cg(isLow ? Palette.neonPink : Palette.neonCyan, isDark ? 0.35 : 0.6)
-        front.fillColor = cg(isLow ? Palette.neonRed : Palette.neonGreen, isDark ? 0.42 : 0.8)
+        back.fillColor = cg(isLow ? Palette.neonPink : Palette.neonCyan, isDark ? 0.55 : 0.6)
+        front.fillColor = cg(isLow ? Palette.neonRed : Palette.neonGreen, 0.8)
     }
     
     override func addMotion() {

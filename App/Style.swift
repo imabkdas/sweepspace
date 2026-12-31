@@ -41,7 +41,8 @@ enum Palette {
     static let neonViolet = dynamic(dark: 0xA47BFF, light: 0x7C4DFF)
     static let neonPink = dynamic(dark: 0xFF4D9D, light: 0xF72585)
     static let neonAmber = dynamic(dark: 0xFFB52E, light: 0xFF9F0A)
-    static let neonGreen = dynamic(dark: 0x2EF2A0, light: 0x12D67E)
+    // Darker in dark mode, so that white text on it stays readable.
+    static let neonGreen = dynamic(dark: 0x00B56E, light: 0x12D67E)
     static let neonRed = dynamic(dark: 0xFF4B5C, light: 0xFF3347)
     
     private static func dynamic(dark: UInt32, light: UInt32) -> Color {
