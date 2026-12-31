@@ -76,6 +76,7 @@ final class MonitorModel {
 
 struct MonitorView: View {
     @State private var model = MonitorModel()
+    @State private var hasJustOpened = true
     
     var body: some View {
         Page(title: "Memory and Battery", subtitle: "Live while this screen is open") {
@@ -89,7 +90,7 @@ struct MonitorView: View {
                     ProcessorGauge(cores: model.coreLoads)
                 }
                 if let power = model.power {
-                    stat("Battery", "\(Int((power.charge * 100).rounded()))% \(power.isCharging ? "and charging" : "charged")",
+                    stat("Battery", "\(Int((power.charge * 100).rounded()))% \(power.isCharging ? "and charging" : (power.isPluggedIn ? "charged" : "left"))",
                          (power.isPluggedIn && !power.isCharging ? "Plugged in. " : "")
                             + (model.battery.map { "Estimated health \($0.health)%, \($0.cycles) cycles." } ?? "")) {
                         BatteryGauge(charge: power.charge, isCharging: power.isCharging)
@@ -111,7 +112,6 @@ struct MonitorView: View {
                             // Compared with the app that uses the most.
                             Capsule().fill(Palette.accent.opacity(0.75)).frame(maxWidth: .infinity).frame(height: 3)
                                 .scaleEffect(x: max(0.01, Double(app.bytes) / Double(max(1, model.apps.first?.bytes ?? 1))), anchor: .leading)
-                                .animation(.easeOut(duration: 0.8), value: app.bytes)
                                 .accessibilityHidden(true)
                         }
                         Spacer()
@@ -126,6 +126,12 @@ struct MonitorView: View {
                 }
             }
             .card()
+        }
+        // Endless motion costs power, so on battery it stops after a moment.
+        .environment(\.gaugesKeepMoving, hasJustOpened || model.power?.isPluggedIn != false)
+        .task {
+            try? await Task.sleep(for: .seconds(10))
+            hasJustOpened = false
         }
         .task { await model.run(includingApps: true) }
     }

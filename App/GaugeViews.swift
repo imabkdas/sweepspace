@@ -1,14 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Whether the gauges may move: the window is in front and the user has not asked for less motion (F17.5).
+extension EnvironmentValues {
+    /// Whether the gauges keep moving between two readings. Off to save power.
+    @Entry var gaugesKeepMoving = true
+}
+
+/// How much a gauge may move now.
+enum GaugeMotion {
+    case still
+    /// Glides to each new reading, and then rests.
+    case gliding
+    case endless
+}
+
+/// Lets the gauges move only while the window is in front and the user has not asked for less motion (F17.5).
 private struct Moving<Gauge: View>: View {
-    @ViewBuilder let gauge: (Bool) -> Gauge
+    @ViewBuilder let gauge: (GaugeMotion) -> Gauge
+    @Environment(\.gaugesKeepMoving) private var keepsMoving
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var activeState
     
     var body: some View {
-        gauge(!reduceMotion && activeState != .inactive).accessibilityHidden(true)
+        gauge(reduceMotion || activeState == .inactive ? .still : (keepsMoving ? .endless : .gliding))
+            .accessibilityHidden(true)
     }
 }
 
@@ -31,8 +46,8 @@ struct MemoryGauge: View {
     let color: Color
     
     var body: some View {
-        Moving { isMoving in
-            GaugeLayers<MemoryGaugeView>(isMoving: isMoving) {
+        Moving { motion in
+            GaugeLayers<MemoryGaugeView>(motion: motion) {
                 $0.used = used
                 $0.color = color
             }
@@ -46,8 +61,8 @@ struct ProcessorGauge: View {
     let cores: [Double]
     
     var body: some View {
-        Moving { isMoving in
-            GaugeLayers<ProcessorGaugeView>(isMoving: isMoving) { $0.cores = cores }
+        Moving { motion in
+            GaugeLayers<ProcessorGaugeView>(motion: motion) { $0.cores = cores }
         }
     }
 }
@@ -58,8 +73,8 @@ struct BatteryGauge: View {
     let isCharging: Bool
     
     var body: some View {
-        Moving { isMoving in
-            GaugeLayers<BatteryGaugeView>(isMoving: isMoving) {
+        Moving { motion in
+            GaugeLayers<BatteryGaugeView>(motion: motion) {
                 $0.charge = charge
                 $0.isCharging = isCharging
             }
@@ -70,22 +85,22 @@ struct BatteryGauge: View {
 }
 
 private struct GaugeLayers<Content: GaugeView>: NSViewRepresentable {
-    let isMoving: Bool
+    let motion: GaugeMotion
     let set: (Content) -> Void
     
     func makeNSView(context: Context) -> Content { Content(frame: .zero) }
     
     func updateNSView(_ view: Content, context: Context) {
         set(view)
-        view.isMoving = isMoving
+        view.motion = motion
         view.show(gliding: true)
     }
 }
 
 /// Draws with Core Animation. macOS then moves the layers itself, so that SpaceSweep does not work for every frame.
 class GaugeView: NSView {
-    var isMoving = false {
-        didSet { if isMoving != oldValue { restartMotion() } }
+    var motion = GaugeMotion.still {
+        didSet { if motion != oldValue { restartMotion() } }
     }
     
     required override init(frame: NSRect) {
@@ -111,7 +126,7 @@ class GaugeView: NSView {
     final func show(gliding: Bool) {
         guard bounds.width > 0 else { return }
         CATransaction.begin()
-        CATransaction.setDisableActions(!gliding || !isMoving)
+        CATransaction.setDisableActions(!gliding || motion == .still)
         CATransaction.setAnimationDuration(1.2)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         effectiveAppearance.performAsCurrentDrawingAppearance { showFigures() }
@@ -151,7 +166,7 @@ class GaugeView: NSView {
     private func restartMotion() {
         withoutActions {
             removeMotion()
-            if isMoving && window != nil && bounds.width > 0 { addMotion() }
+            if motion == .endless && window != nil && bounds.width > 0 { addMotion() }
         }
     }
     
@@ -327,7 +342,9 @@ final class ProcessorGaugeView: GaugeView {
         gaps.fillColor = cg(Palette.card)
         
         lights.colors = [Palette.accent, Palette.accent, Palette.download, Palette.download, Palette.decision, Palette.decision].map { cg($0) }
-        lights.locations = [0, 0.6, 0.6, 0.85, 0.85, 1]
+        // Colors change between two lights, never inside one.
+        let warm = NSNumber(value: 8 / Double(Self.rows)), hot = NSNumber(value: 12 / Double(Self.rows))
+        lights.locations = [0, warm, warm, hot, hot, 1]
         sweep.colors = [cg(Palette.accent, 0), cg(Palette.accent, 0.3), cg(Palette.accent, 0)]
         sweep.bounds = CGRect(x: 0, y: 0, width: area.width, height: area.height * 0.35)
         sweep.position = CGPoint(x: area.width / 2, y: -area.height * 0.2)
@@ -402,7 +419,7 @@ final class BatteryGaugeView: GaugeView {
             item.path = path
         }
         for (index, spark) in (sparks.sublayers ?? []).enumerated() {
-            spark.position = CGPoint(x: 0, y: tank.bounds.height * (0.12 + 0.095 * Double(index)))
+            spark.position = CGPoint(x: 0, y: tank.bounds.height * (0.12 + 0.095 * Double(index * 4 % 9)))
             spark.backgroundColor = CGColor(gray: 1, alpha: 1)
         }
     }
